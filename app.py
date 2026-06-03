@@ -1,1110 +1,1329 @@
 """
-╔══════════════════════════════════════════════════════════════════════════════╗
-║       GOODERA US PROSPECT INTELLIGENCE MAP — v2.0 (Production Release)      ║
-║       Growth Analytics & GTM Intelligence Platform                          ║
-║       Developed as a Portfolio Project — BITS Pilani, Dual Degree           ║
-╚══════════════════════════════════════════════════════════════════════════════╝
+Goodera Operations & Event Quality Scorecard
+=============================================
+Production-grade Streamlit application for real-time remote execution monitoring,
+event quality quantification, automated operational playbook generation,
+and vendor intelligence scoring.
 
-ARCHITECTURE OVERVIEW:
-    Layer 1 — Data Layer     : Synthesized Fortune 500-grade prospect seed data
-    Layer 2 — Scoring Engine : Weighted multi-pillar Goodera Fit Index (0–100)
-    Layer 3 — Filter Engine  : Strict exclusion pipeline (active client removal)
-    Layer 4 — Analytics      : Industry breakdown, city-level clustering, decile tiers
-    Layer 5 — UI Layer       : Streamlit with Plotly visualizations, custom CSS
-
-DEPLOYMENT:
-    streamlit run app.py
-    OR: Deploy directly on Streamlit Community Cloud (zero config)
-
-DEPENDENCIES: streamlit, pandas, numpy, plotly
+Author   : Built for Founder's Office / Category PM role
+Stack    : Streamlit · Plotly · Pandas · Python 3.11+
+Deploy   : streamlit run goodera_scorecard.py
 """
+from __future__ import annotations
 
-import streamlit as st
+import csv
+import io
+import json
+import math
+from dataclasses import dataclass, field
+from datetime import datetime, date
+from typing import Any
+
 import pandas as pd
-import numpy as np
 import plotly.express as px
 import plotly.graph_objects as go
-from datetime import datetime
+import streamlit as st
 
-# ══════════════════════════════════════════════════════════════════════════════
-#  PAGE & THEME CONFIGURATION
-# ══════════════════════════════════════════════════════════════════════════════
-
+# ─────────────────────────────────────────────────────────────────────────────
+# PAGE CONFIG  (must be first Streamlit call)
+# ─────────────────────────────────────────────────────────────────────────────
 st.set_page_config(
-    page_title="Goodera | US Prospect Intelligence",
-    page_icon="🎯",
+    page_title="Goodera · Ops Scorecard",
+    page_icon="⚡",
     layout="wide",
     initial_sidebar_state="expanded",
     menu_items={
-        'About': "Goodera US Prospect Intelligence Map v2.0 — GTM Analytics Platform"
-    }
+        "Get Help": "https://www.goodera.com",
+        "Report a bug": None,
+        "About": "Goodera Operations & Event Quality Intelligence Platform v2.0",
+    },
 )
 
-# ══════════════════════════════════════════════════════════════════════════════
-#  GLOBAL CSS — Executive-Grade Dark Theme
-# ══════════════════════════════════════════════════════════════════════════════
-
-st.markdown("""
+# ─────────────────────────────────────────────────────────────────────────────
+# DESIGN SYSTEM  —  dark command-centre aesthetic
+# ─────────────────────────────────────────────────────────────────────────────
+CUSTOM_CSS = """
 <style>
-    /* ── Core Theme ── */
-    @import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@300;400;500;600&family=DM+Mono:wght@400;500&family=Syne:wght@600;700;800&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Syne:wght@400;600;700;800&family=IBM+Plex+Mono:wght@400;600&family=Instrument+Sans:wght@300;400;500;600&display=swap');
 
-    html, body, [class*="css"] {
-        font-family: 'DM Sans', sans-serif;
-    }
+/* ── TOKENS ────────────────────────────────────────── */
+:root {
+    --bg0:          #080c10;
+    --bg1:          #0d1219;
+    --bg2:          #131a24;
+    --bg3:          #1a2232;
+    --border:       rgba(255,255,255,0.07);
+    --border-hi:    rgba(255,255,255,0.14);
 
-    .main .block-container {
-        padding-top: 1.5rem;
-        padding-bottom: 3rem;
-        max-width: 1400px;
-    }
+    --g:            #05e89b;   /* green */
+    --g-dim:        rgba(5,232,155,0.12);
+    --g-glow:       rgba(5,232,155,0.25);
+    --a:            #fbbf2a;   /* amber */
+    --a-dim:        rgba(251,191,42,0.10);
+    --r:            #f04f6a;   /* red */
+    --r-dim:        rgba(240,79,106,0.10);
+    --b:            #3d9cf5;   /* blue */
+    --b-dim:        rgba(61,156,245,0.10);
 
-    /* ── Header Block ── */
-    .page-header {
-        background: linear-gradient(135deg, #0f1724 0%, #132240 60%, #0d2137 100%);
-        border: 1px solid rgba(99, 179, 237, 0.18);
-        border-radius: 16px;
-        padding: 32px 40px;
-        margin-bottom: 28px;
-        position: relative;
-        overflow: hidden;
-    }
-    .page-header::before {
-        content: '';
-        position: absolute;
-        top: -60px; right: -60px;
-        width: 220px; height: 220px;
-        background: radial-gradient(circle, rgba(99,179,237,0.12) 0%, transparent 70%);
-        border-radius: 50%;
-    }
-    .page-header::after {
-        content: '';
-        position: absolute;
-        bottom: -40px; left: 20%;
-        width: 300px; height: 120px;
-        background: radial-gradient(ellipse, rgba(72,187,120,0.07) 0%, transparent 70%);
-    }
-    .page-title {
-        font-family: 'Syne', sans-serif;
-        font-size: 2.05rem;
-        font-weight: 800;
-        color: #e8f4fd;
-        letter-spacing: -0.5px;
-        margin: 0 0 6px 0;
-        line-height: 1.2;
-    }
-    .page-subtitle {
-        font-size: 0.95rem;
-        color: #7fb3d3;
-        font-weight: 400;
-        margin: 0;
-        letter-spacing: 0.2px;
-    }
-    .page-badge {
-        display: inline-block;
-        background: rgba(72,187,120,0.15);
-        border: 1px solid rgba(72,187,120,0.35);
-        color: #68d391;
-        font-family: 'DM Mono', monospace;
-        font-size: 0.72rem;
-        font-weight: 500;
-        padding: 3px 10px;
-        border-radius: 20px;
-        margin-bottom: 14px;
-        letter-spacing: 0.8px;
-        text-transform: uppercase;
-    }
+    --text:         #dde6ef;
+    --text-2:       #9ba8b5;
+    --text-3:       #5e6e7f;
 
-    /* ── KPI Cards ── */
-    .kpi-card {
-        background: linear-gradient(145deg, #111d2e, #0e1a28);
-        border: 1px solid rgba(99,179,237,0.15);
-        border-radius: 14px;
-        padding: 22px 24px;
-        position: relative;
-        overflow: hidden;
-        transition: border-color 0.2s;
-    }
-    .kpi-card:hover { border-color: rgba(99,179,237,0.35); }
-    .kpi-card::after {
-        content: '';
-        position: absolute;
-        top: 0; left: 0; right: 0;
-        height: 3px;
-        border-radius: 14px 14px 0 0;
-    }
-    .kpi-card.blue::after  { background: linear-gradient(90deg, #3182ce, #63b3ed); }
-    .kpi-card.green::after { background: linear-gradient(90deg, #38a169, #68d391); }
-    .kpi-card.amber::after { background: linear-gradient(90deg, #d69e2e, #f6e05e); }
-    .kpi-card.red::after   { background: linear-gradient(90deg, #c53030, #fc8181); }
-    .kpi-label {
-        font-size: 0.72rem;
-        font-weight: 600;
-        color: #4a7fa5;
-        text-transform: uppercase;
-        letter-spacing: 1px;
-        margin-bottom: 8px;
-    }
-    .kpi-value {
-        font-family: 'Syne', sans-serif;
-        font-size: 2.1rem;
-        font-weight: 700;
-        color: #e8f4fd;
-        line-height: 1;
-        margin-bottom: 4px;
-    }
-    .kpi-sub {
-        font-size: 0.78rem;
-        color: #4a7fa5;
-        font-weight: 400;
-    }
+    --mono:         'IBM Plex Mono', monospace;
+    --display:      'Syne', sans-serif;
+    --body:         'Instrument Sans', sans-serif;
 
-    /* ── Section Headers ── */
-    .section-header {
-        display: flex;
-        align-items: center;
-        gap: 10px;
-        margin: 28px 0 12px 0;
-    }
-    .section-title {
-        font-family: 'Syne', sans-serif;
-        font-size: 1.15rem;
-        font-weight: 700;
-        color: #c9e1f5;
-        letter-spacing: -0.2px;
-    }
-    .section-pill {
-        font-family: 'DM Mono', monospace;
-        font-size: 0.68rem;
-        background: rgba(99,179,237,0.1);
-        border: 1px solid rgba(99,179,237,0.2);
-        color: #63b3ed;
-        padding: 2px 9px;
-        border-radius: 10px;
-        letter-spacing: 0.5px;
-    }
-    .section-desc {
-        font-size: 0.84rem;
-        color: #4a7fa5;
-        margin-bottom: 14px;
-        line-height: 1.6;
-    }
+    --r8:           8px;
+    --r12:          12px;
+    --r16:          16px;
+}
 
-    /* ── Tier Badge Rendering ── */
-    .tier-1 { color: #fbd38d; font-weight: 600; font-size: 0.78rem; }
-    .tier-2 { color: #90cdf4; font-weight: 600; font-size: 0.78rem; }
-    .tier-3 { color: #9ae6b4; font-weight: 600; font-size: 0.78rem; }
-    .tier-4 { color: #a0aec0; font-weight: 600; font-size: 0.78rem; }
+/* ── GLOBAL RESET ───────────────────────────────────── */
+html, body, .stApp,
+[class*="css"], [data-testid="stAppViewContainer"] {
+    background-color: var(--bg0) !important;
+    color: var(--text) !important;
+    font-family: var(--body) !important;
+}
+[data-testid="stSidebar"] {
+    background: var(--bg1) !important;
+    border-right: 1px solid var(--border) !important;
+}
+[data-testid="stHeader"] { background: transparent !important; }
 
-    /* ── Sidebar ── */
-    .css-1d391kg, [data-testid="stSidebar"] {
-        background: #0b1523;
-        border-right: 1px solid rgba(99,179,237,0.1);
-    }
-    .sidebar-section {
-        background: rgba(99,179,237,0.05);
-        border: 1px solid rgba(99,179,237,0.12);
-        border-radius: 10px;
-        padding: 14px 16px;
-        margin-bottom: 14px;
-    }
-    .sidebar-section-title {
-        font-family: 'DM Mono', monospace;
-        font-size: 0.68rem;
-        color: #4a7fa5;
-        text-transform: uppercase;
-        letter-spacing: 1px;
-        margin-bottom: 10px;
-    }
+/* ── TYPOGRAPHY ─────────────────────────────────────── */
+h1, h2, h3, h4 {
+    font-family: var(--display) !important;
+    color: var(--text) !important;
+    letter-spacing: -0.02em !important;
+}
+.stMarkdown p { color: var(--text) !important; }
 
-    /* ── Divider ── */
-    hr { border-color: rgba(99,179,237,0.1) !important; margin: 20px 0 !important; }
+/* ── TABS ───────────────────────────────────────────── */
+[data-testid="stTabs"] [data-baseweb="tab-list"] {
+    background: var(--bg2) !important;
+    border-radius: var(--r8) !important;
+    padding: 4px !important;
+    gap: 2px !important;
+    border: 1px solid var(--border) !important;
+}
+[data-testid="stTabs"] [data-baseweb="tab"] {
+    background: transparent !important;
+    color: var(--text-2) !important;
+    font-family: var(--mono) !important;
+    font-size: 0.75rem !important;
+    letter-spacing: 0.08em !important;
+    border-radius: 6px !important;
+    transition: all 0.18s !important;
+}
+[data-testid="stTabs"] [aria-selected="true"] {
+    background: var(--bg3) !important;
+    color: var(--g) !important;
+    border: 1px solid var(--border-hi) !important;
+}
+[data-testid="stTabs"] [data-baseweb="tab-highlight"] {
+    display: none !important;
+}
 
-    /* ── Dataframe Overrides ── */
-    .stDataFrame { border-radius: 12px; overflow: hidden; }
+/* ── SLIDERS ────────────────────────────────────────── */
+[data-testid="stSlider"] [data-baseweb="slider"] [role="slider"] {
+    background: var(--g) !important;
+    border: none !important;
+    box-shadow: 0 0 8px var(--g-glow) !important;
+}
+[data-testid="stSlider"] [data-baseweb="slider"] [data-testid="stSliderTrackFill"] {
+    background: var(--g) !important;
+}
 
-    /* ── Download Button ── */
-    .stDownloadButton > button {
-        background: linear-gradient(135deg, #1a3a5c, #1e4976);
-        color: #90cdf4;
-        border: 1px solid rgba(99,179,237,0.3);
-        border-radius: 8px;
-        font-family: 'DM Mono', monospace;
-        font-size: 0.8rem;
-        font-weight: 500;
-        letter-spacing: 0.3px;
-        padding: 8px 18px;
-        transition: all 0.2s;
-    }
-    .stDownloadButton > button:hover {
-        background: linear-gradient(135deg, #1e4976, #2b6cb0);
-        border-color: rgba(99,179,237,0.6);
-        color: #bee3f8;
-    }
+/* ── INPUTS ─────────────────────────────────────────── */
+[data-testid="stTextInput"] input,
+[data-testid="stNumberInput"] input,
+[data-testid="stSelectbox"] div[data-baseweb="select"] {
+    background: var(--bg2) !important;
+    border: 1px solid var(--border-hi) !important;
+    border-radius: var(--r8) !important;
+    color: var(--text) !important;
+    font-family: var(--body) !important;
+}
+[data-testid="stTextInput"] input:focus,
+[data-testid="stNumberInput"] input:focus {
+    border-color: var(--g) !important;
+    box-shadow: 0 0 0 2px var(--g-dim) !important;
+}
 
-    /* ── Insight Boxes ── */
-    .insight-box {
-        background: linear-gradient(135deg, rgba(49,130,206,0.08), rgba(49,130,206,0.03));
-        border-left: 3px solid #3182ce;
-        border-radius: 0 8px 8px 0;
-        padding: 12px 16px;
-        margin: 10px 0;
-        font-size: 0.84rem;
-        color: #90cdf4;
-        line-height: 1.6;
-    }
-    .insight-box.green {
-        background: linear-gradient(135deg, rgba(72,187,120,0.08), rgba(72,187,120,0.03));
-        border-left-color: #48bb78;
-        color: #9ae6b4;
-    }
-    .insight-box.amber {
-        background: linear-gradient(135deg, rgba(236,201,75,0.08), rgba(236,201,75,0.03));
-        border-left-color: #d69e2e;
-        color: #f6e05e;
-    }
+/* ── BUTTONS ─────────────────────────────────────────── */
+[data-testid="stDownloadButton"] button,
+[data-testid="stButton"] button {
+    background: var(--g) !important;
+    color: #000 !important;
+    font-family: var(--mono) !important;
+    font-size: 0.75rem !important;
+    font-weight: 600 !important;
+    letter-spacing: 0.08em !important;
+    border: none !important;
+    border-radius: var(--r8) !important;
+    transition: opacity 0.15s !important;
+}
+[data-testid="stDownloadButton"] button:hover,
+[data-testid="stButton"] button:hover {
+    opacity: 0.85 !important;
+}
 
-    /* ── Methodology Card ── */
-    .methodology-card {
-        background: rgba(11,21,35,0.7);
-        border: 1px solid rgba(99,179,237,0.12);
-        border-radius: 12px;
-        padding: 18px 20px;
-    }
-    .pillar-row {
-        display: flex;
-        align-items: center;
-        gap: 12px;
-        padding: 9px 0;
-        border-bottom: 1px solid rgba(99,179,237,0.07);
-    }
-    .pillar-row:last-child { border-bottom: none; }
-    .pillar-weight {
-        font-family: 'DM Mono', monospace;
-        font-size: 1.1rem;
-        font-weight: 500;
-        color: #63b3ed;
-        min-width: 44px;
-    }
-    .pillar-name {
-        font-size: 0.85rem;
-        font-weight: 500;
-        color: #c9e1f5;
-        flex: 1;
-    }
-    .pillar-desc {
-        font-size: 0.75rem;
-        color: #4a7fa5;
-    }
-    .pillar-bar-wrap {
-        width: 80px;
-        height: 4px;
-        background: rgba(99,179,237,0.1);
-        border-radius: 2px;
-        overflow: hidden;
-    }
-    .pillar-bar {
-        height: 100%;
-        border-radius: 2px;
-        background: linear-gradient(90deg, #3182ce, #63b3ed);
-    }
+/* ── ALERTS ─────────────────────────────────────────── */
+[data-testid="stAlert"] {
+    background: var(--r-dim) !important;
+    border: 1px solid var(--r) !important;
+    border-radius: var(--r8) !important;
+}
+[data-testid="stInfo"] {
+    background: var(--b-dim) !important;
+    border: 1px solid var(--b) !important;
+    border-radius: var(--r8) !important;
+}
+[data-testid="stSuccess"] {
+    background: var(--g-dim) !important;
+    border: 1px solid var(--g) !important;
+    border-radius: var(--r8) !important;
+}
 
-    /* ── Footer ── */
-    .app-footer {
-        text-align: center;
-        color: #2d4a6b;
-        font-size: 0.73rem;
-        font-family: 'DM Mono', monospace;
-        letter-spacing: 0.5px;
-        padding: 28px 0 8px 0;
-        border-top: 1px solid rgba(99,179,237,0.06);
-        margin-top: 40px;
-    }
+/* ── COMPONENT CLASSES ──────────────────────────────── */
+
+/* Score hero panel */
+.score-panel {
+    background: linear-gradient(135deg, var(--bg2) 0%, var(--bg3) 100%);
+    border: 1px solid var(--border-hi);
+    border-radius: var(--r16);
+    padding: 2rem 2.2rem 1.6rem;
+    position: relative;
+    overflow: hidden;
+}
+.score-panel::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: radial-gradient(ellipse 80% 60% at 80% 20%, var(--g-glow), transparent);
+    pointer-events: none;
+}
+.score-hero {
+    font-family: var(--display);
+    font-size: 6.5rem;
+    font-weight: 800;
+    line-height: 0.9;
+    letter-spacing: -0.05em;
+}
+.score-grade {
+    font-family: var(--mono);
+    font-size: 0.85rem;
+    letter-spacing: 0.1em;
+    margin-top: 0.5rem;
+}
+.score-meta {
+    font-family: var(--mono);
+    font-size: 0.68rem;
+    letter-spacing: 0.08em;
+    color: var(--text-3);
+    text-transform: uppercase;
+    margin-top: 0.3rem;
+}
+
+/* Dimension pill row */
+.dim-pill {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    background: var(--bg2);
+    border: 1px solid var(--border);
+    border-radius: var(--r8);
+    padding: 0.65rem 1rem;
+    margin: 0.35rem 0;
+    transition: border-color 0.15s;
+}
+.dim-pill:hover { border-color: var(--border-hi); }
+.dim-pill-left  { display: flex; align-items: center; gap: 0.6rem; }
+.dim-pill-icon  { font-size: 1rem; }
+.dim-pill-name  { font-size: 0.82rem; font-weight: 500; color: var(--text); }
+.dim-pill-sub   { font-family: var(--mono); font-size: 0.65rem; color: var(--text-3); }
+.dim-pill-score { font-family: var(--mono); font-size: 0.78rem; font-weight: 600; }
+.dim-pill-bar-wrap { width: 80px; height: 4px; background: var(--bg3); border-radius: 2px; margin-top: 2px; }
+.dim-pill-bar { height: 4px; border-radius: 2px; }
+
+/* Playbook card */
+.playbook-wrap {
+    background: var(--bg2);
+    border: 1px solid rgba(240,79,106,0.25);
+    border-radius: var(--r12);
+    padding: 1.4rem 1.6rem;
+    margin-top: 1.2rem;
+}
+.playbook-title {
+    font-family: var(--display);
+    font-size: 1.1rem;
+    font-weight: 700;
+    color: var(--r);
+    margin-bottom: 1rem;
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+}
+.playbook-row {
+    background: var(--bg3);
+    border: 1px solid var(--border);
+    border-radius: var(--r8);
+    padding: 1rem 1.2rem;
+    margin: 0.5rem 0;
+}
+.playbook-idx {
+    font-family: var(--mono);
+    font-size: 0.65rem;
+    letter-spacing: 0.12em;
+    color: var(--r);
+    text-transform: uppercase;
+    margin-bottom: 0.3rem;
+}
+.playbook-dim   { font-family: var(--display); font-size: 0.95rem; font-weight: 700; }
+.playbook-label { font-family: var(--mono); font-size: 0.65rem; color: var(--text-3); letter-spacing: 0.1em; text-transform: uppercase; }
+.playbook-val   { font-size: 0.82rem; color: var(--text-2); margin-top: 0.15rem; line-height: 1.5; }
+.chip {
+    display: inline-block;
+    font-family: var(--mono);
+    font-size: 0.63rem;
+    font-weight: 600;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    padding: 0.2rem 0.5rem;
+    border-radius: 4px;
+    margin-right: 0.3rem;
+}
+.chip-red   { background: var(--r-dim); color: var(--r); border: 1px solid rgba(240,79,106,0.3); }
+.chip-amber { background: var(--a-dim); color: var(--a); border: 1px solid rgba(251,191,42,0.3); }
+.chip-green { background: var(--g-dim); color: var(--g); border: 1px solid rgba(5,232,155,0.3); }
+
+/* Vendor cards */
+.vendor-card {
+    background: var(--bg2);
+    border: 1px solid var(--border);
+    border-radius: var(--r12);
+    padding: 1rem 1.2rem;
+    position: relative;
+    transition: border-color 0.15s;
+}
+.vendor-card.preferred {
+    border-color: var(--g);
+    box-shadow: 0 0 0 1px var(--g-dim), 0 4px 20px var(--g-dim);
+}
+.pref-badge {
+    position: absolute;
+    top: -1px; right: 12px;
+    background: var(--g);
+    color: #000;
+    font-family: var(--mono);
+    font-size: 0.6rem;
+    font-weight: 700;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    padding: 0.2rem 0.55rem;
+    border-radius: 0 0 6px 6px;
+}
+.vendor-name  { font-family: var(--display); font-size: 1rem; font-weight: 700; }
+.vendor-score { font-family: var(--mono); font-size: 1.6rem; font-weight: 600; }
+.vendor-stat-label { font-family: var(--mono); font-size: 0.6rem; color: var(--text-3); text-transform: uppercase; letter-spacing: 0.1em; }
+.vendor-stat-val   { font-family: var(--mono); font-size: 0.82rem; font-weight: 600; color: var(--text); }
+
+/* Mini metric chips */
+.metric-grid { display: flex; gap: 0.6rem; flex-wrap: wrap; margin-top: 0.8rem; }
+.metric-chip {
+    background: var(--bg3);
+    border: 1px solid var(--border);
+    border-radius: var(--r8);
+    padding: 0.5rem 0.85rem;
+    min-width: 90px;
+}
+.metric-chip-val   { font-family: var(--mono); font-size: 1.1rem; font-weight: 600; }
+.metric-chip-label { font-family: var(--mono); font-size: 0.62rem; color: var(--text-3); text-transform: uppercase; letter-spacing: 0.08em; }
+
+/* Section label */
+.section-label {
+    font-family: var(--mono);
+    font-size: 0.65rem;
+    letter-spacing: 0.16em;
+    text-transform: uppercase;
+    color: var(--text-3);
+    border-bottom: 1px solid var(--border);
+    padding-bottom: 0.4rem;
+    margin-bottom: 1rem;
+}
+
+/* Trend arrow */
+.trend-up   { color: var(--g); }
+.trend-down { color: var(--r); }
+.trend-flat { color: var(--a); }
+
+/* Sidebar overrides */
+.sidebar-title {
+    font-family: var(--display);
+    font-size: 1.3rem;
+    font-weight: 800;
+    letter-spacing: -0.02em;
+}
+.sidebar-sub {
+    font-family: var(--mono);
+    font-size: 0.65rem;
+    color: var(--text-3);
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+}
+
+/* History table */
+.history-table { width: 100%; border-collapse: collapse; font-size: 0.82rem; }
+.history-table th {
+    background: var(--bg3);
+    font-family: var(--mono);
+    font-size: 0.65rem;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: var(--a);
+    padding: 0.55rem 0.8rem;
+    border-bottom: 1px solid var(--border);
+    text-align: left;
+}
+.history-table td {
+    padding: 0.55rem 0.8rem;
+    border-bottom: 1px solid var(--border);
+    color: var(--text-2);
+    vertical-align: middle;
+}
+.history-table tr:hover td { background: var(--bg2); }
+
+/* ── SCROLLBAR ───────────────────────────────────────── */
+::-webkit-scrollbar { width: 6px; }
+::-webkit-scrollbar-track { background: var(--bg1); }
+::-webkit-scrollbar-thumb { background: var(--bg3); border-radius: 3px; }
 </style>
-""", unsafe_allow_html=True)
+"""
+st.markdown(CUSTOM_CSS, unsafe_allow_html=True)
 
-
-# ══════════════════════════════════════════════════════════════════════════════
-#  CONSTANTS & CONFIGURATION
-# ══════════════════════════════════════════════════════════════════════════════
-
-EXCLUSION_LIST = ['IBM', 'ServiceNow', 'Amazon']
-
-TIER_1_HUBS = ['New York', 'San Francisco', 'Chicago', 'Seattle', 'Boston']
-
-# Goodera Fit Index — Pillar Weights (must sum to 1.0)
-WEIGHTS = {
-    'employee_scale':  0.35,   # Addressable volunteering user base proxy
-    'esg_priority':    0.25,   # CSR budget & sustainability commitment
-    'industry_spend':  0.20,   # Vertical CSR platform procurement propensity
-    'market_presence': 0.20,   # Geographic sales-coverage efficiency
+# ─────────────────────────────────────────────────────────────────────────────
+# CONSTANTS
+# ─────────────────────────────────────────────────────────────────────────────
+DIMENSIONS: dict[str, float] = {
+    "logistics":   0.20,
+    "host":        0.25,
+    "volunteer":   0.25,
+    "impact":      0.20,
+    "post_event":  0.10,
+}
+DIMENSION_LABELS: dict[str, str] = {
+    "logistics":   "Logistics & Setup",
+    "host":        "Host Quality",
+    "volunteer":   "Volunteer Engagement",
+    "impact":      "Impact Delivery",
+    "post_event":  "Post-Event Comms",
+}
+DIMENSION_ICONS: dict[str, str] = {
+    "logistics":   "🚛",
+    "host":        "🎤",
+    "volunteer":   "🙋",
+    "impact":      "📦",
+    "post_event":  "📬",
+}
+DIMENSION_DESC: dict[str, str] = {
+    "logistics":   "Venue setup, material delivery, tech infra",
+    "host":        "Facilitation quality, crowd management",
+    "volunteer":   "Orientation, task clarity, engagement loops",
+    "impact":      "Output targets, tally accuracy, beneficiary reach",
+    "post_event":  "Survey dispatch, debrief, impact report",
 }
 
-# Industry — CSR Spend Propensity Scores (0–100)
-INDUSTRY_SCORES = {
-    'Tech':          100.0,
-    'Finance':       100.0,
-    'Healthcare':    100.0,
-    'Manufacturing':  50.0,
-    'Energy':         50.0,
-    'Retail':         75.0,
-    'Telecom':        70.0,
-    'Logistics':      55.0,
+RED_ZONE_THRESHOLD  = 0.60
+AMBER_ZONE_THRESHOLD = 0.80
+MAX_RAW = 100.0
+
+EVENT_TYPES = [
+    "Pack-a-Kit", "Plantation Drive", "Beach Cleanup", "Food Drive",
+    "Skill Training", "School Renovation", "Blood Donation Camp",
+    "Awareness Campaign", "Marathon / Walkathon", "Other"
+]
+
+GRADE_CONFIG: dict[str, dict] = {
+    "A+": {"colour": "#05e89b", "label": "Exceptional", "emoji": "🏆"},
+    "A":  {"colour": "#05e89b", "label": "Strong",      "emoji": "✅"},
+    "B":  {"colour": "#fbbf2a", "label": "Good",        "emoji": "🟡"},
+    "C":  {"colour": "#f5873a", "label": "Average",     "emoji": "⚠️"},
+    "D":  {"colour": "#f04f6a", "label": "At Risk",     "emoji": "🚨"},
 }
 
-# Fit Index → Prospect Tier Mapping
-def get_tier(score: float) -> str:
-    if score >= 85:   return "🥇 Tier 1 — Priority"
-    elif score >= 75: return "🥈 Tier 2 — High Value"
-    elif score >= 60: return "🥉 Tier 3 — Pipeline"
-    else:             return "⬜ Tier 4 — Nurture"
+# ─────────────────────────────────────────────────────────────────────────────
+# DATA CLASSES
+# ─────────────────────────────────────────────────────────────────────────────
+@dataclass
+class DimensionScore:
+    key:             str
+    label:           str
+    raw_score:       float
+    weight:          float
+    weighted_score:  float = 0.0
+    max_possible:    float = 0.0
+    pct_of_max:      float = 0.0
+    zone:            str   = "green"   # green | amber | red
+
+    def __post_init__(self) -> None:
+        self.max_possible   = self.weight * MAX_RAW
+        self.weighted_score = (self.raw_score / MAX_RAW) * self.max_possible
+        self.pct_of_max     = self.weighted_score / self.max_possible if self.max_possible else 0.0
+        if   self.pct_of_max < RED_ZONE_THRESHOLD:   self.zone = "red"
+        elif self.pct_of_max < AMBER_ZONE_THRESHOLD:  self.zone = "amber"
+        else:                                          self.zone = "green"
+
+    @property
+    def is_red_zone(self) -> bool: return self.zone == "red"
 
 
-# ══════════════════════════════════════════════════════════════════════════════
-#  DATA LAYER — Synthesized Fortune 500 Prospect Dataset
-# ══════════════════════════════════════════════════════════════════════════════
+@dataclass
+class EventScorecard:
+    event_name:   str
+    event_date:   str
+    location:     str
+    event_type:   str
+    headcount:    int
+    dimensions:   list[DimensionScore]
+    total_score:  float = 0.0
+    grade_key:    str   = ""
+    red_zones:    list[DimensionScore] = field(default_factory=list)
+    amber_zones:  list[DimensionScore] = field(default_factory=list)
 
-@st.cache_data
-def load_prospect_data() -> pd.DataFrame:
-    """
-    Synthesized dataset modeling Fortune 500-grade US corporate prospects.
-    Each record represents a distinct prospect entity with:
-        - Firmographic attributes (size, HQ city, geo-coordinates)
-        - ESG baseline score (proprietary 0–100 proxy for CSR commitment)
-        - Industry classification for vertical spend weighting
-        - Estimated annual CSR/volunteering budget range
-        - LinkedIn employee count (used for scale scoring)
+    def __post_init__(self) -> None:
+        self.total_score = sum(d.weighted_score for d in self.dimensions)
+        self.red_zones   = [d for d in self.dimensions if d.zone == "red"]
+        self.amber_zones = [d for d in self.dimensions if d.zone == "amber"]
+        self.grade_key   = _score_to_grade_key(self.total_score)
 
-    Data Architecture Note:
-        In a production environment, this function would be replaced by:
-        @st.cache_data(ttl=3600)
-        def load_prospect_data() -> pd.DataFrame:
-            conn = snowflake.connector.connect(**SNOWFLAKE_CREDS)
-            return pd.read_sql("SELECT * FROM crm.prospects WHERE region = 'US'", conn)
-    """
-    records = [
-        # ── ACTIVE CLIENTS (Exclusion Pipeline) ────────────────────────────
-        {'Company': 'IBM',           'Industry': 'Tech',          'Employees': 282000,  'City': 'New York',       'Lat': 41.10, 'Lon': -73.71,  'ESG_Base': 95,  'Est_CSR_Budget_M': 42},
-        {'Company': 'ServiceNow',    'Industry': 'Tech',          'Employees': 20000,   'City': 'San Francisco',  'Lat': 37.35, 'Lon': -121.95, 'ESG_Base': 88,  'Est_CSR_Budget_M': 8},
-        {'Company': 'Amazon',        'Industry': 'Tech',          'Employees': 1541000, 'City': 'Seattle',        'Lat': 47.60, 'Lon': -122.33, 'ESG_Base': 82,  'Est_CSR_Budget_M': 180},
+    @property
+    def grade_cfg(self) -> dict: return GRADE_CONFIG[self.grade_key]
 
-        # ── TIER 1 TECH ─────────────────────────────────────────────────────
-        {'Company': 'Microsoft',     'Industry': 'Tech',          'Employees': 221000,  'City': 'Seattle',        'Lat': 47.64, 'Lon': -122.12, 'ESG_Base': 98,  'Est_CSR_Budget_M': 55},
-        {'Company': 'Salesforce',    'Industry': 'Tech',          'Employees': 79000,   'City': 'San Francisco',  'Lat': 37.79, 'Lon': -122.39, 'ESG_Base': 99,  'Est_CSR_Budget_M': 28},
-        {'Company': 'Apple',         'Industry': 'Tech',          'Employees': 164000,  'City': 'San Francisco',  'Lat': 37.33, 'Lon': -122.00, 'ESG_Base': 94,  'Est_CSR_Budget_M': 48},
-        {'Company': 'Alphabet',      'Industry': 'Tech',          'Employees': 190000,  'City': 'San Francisco',  'Lat': 37.42, 'Lon': -122.08, 'ESG_Base': 96,  'Est_CSR_Budget_M': 52},
-        {'Company': 'Meta',          'Industry': 'Tech',          'Employees': 77000,   'City': 'San Francisco',  'Lat': 37.48, 'Lon': -122.14, 'ESG_Base': 85,  'Est_CSR_Budget_M': 22},
-        {'Company': 'Cisco',         'Industry': 'Tech',          'Employees': 83000,   'City': 'San Francisco',  'Lat': 37.40, 'Lon': -121.93, 'ESG_Base': 91,  'Est_CSR_Budget_M': 24},
-        {'Company': 'Intel',         'Industry': 'Tech',          'Employees': 131000,  'City': 'San Francisco',  'Lat': 37.38, 'Lon': -121.96, 'ESG_Base': 93,  'Est_CSR_Budget_M': 35},
-        {'Company': 'Workday',       'Industry': 'Tech',          'Employees': 18000,   'City': 'San Francisco',  'Lat': 37.54, 'Lon': -121.98, 'ESG_Base': 89,  'Est_CSR_Budget_M': 6},
-        {'Company': 'Palantir',      'Industry': 'Tech',          'Employees': 3600,    'City': 'New York',       'Lat': 40.74, 'Lon': -74.00,  'ESG_Base': 72,  'Est_CSR_Budget_M': 2},
-        {'Company': 'Snowflake',     'Industry': 'Tech',          'Employees': 6800,    'City': 'San Francisco',  'Lat': 37.45, 'Lon': -122.02, 'ESG_Base': 84,  'Est_CSR_Budget_M': 3},
-        {'Company': 'Nvidia',        'Industry': 'Tech',          'Employees': 29600,   'City': 'San Francisco',  'Lat': 37.36, 'Lon': -121.99, 'ESG_Base': 90,  'Est_CSR_Budget_M': 10},
-        {'Company': 'Oracle',        'Industry': 'Tech',          'Employees': 164000,  'City': 'Chicago',        'Lat': 41.87, 'Lon': -87.62,  'ESG_Base': 81,  'Est_CSR_Budget_M': 30},
-
-        # ── FINANCE ─────────────────────────────────────────────────────────
-        {'Company': 'JPMorgan Chase','Industry': 'Finance',       'Employees': 293000,  'City': 'New York',       'Lat': 40.71, 'Lon': -74.00,  'ESG_Base': 85,  'Est_CSR_Budget_M': 72},
-        {'Company': 'Goldman Sachs', 'Industry': 'Finance',       'Employees': 48000,   'City': 'New York',       'Lat': 40.71, 'Lon': -74.01,  'ESG_Base': 80,  'Est_CSR_Budget_M': 18},
-        {'Company': 'Wells Fargo',   'Industry': 'Finance',       'Employees': 238000,  'City': 'San Francisco',  'Lat': 37.79, 'Lon': -122.40, 'ESG_Base': 78,  'Est_CSR_Budget_M': 55},
-        {'Company': 'Bank of America','Industry':'Finance',       'Employees': 216000,  'City': 'Charlotte',      'Lat': 35.22, 'Lon': -80.84,  'ESG_Base': 88,  'Est_CSR_Budget_M': 50},
-        {'Company': 'Morgan Stanley','Industry': 'Finance',       'Employees': 82000,   'City': 'New York',       'Lat': 40.75, 'Lon': -73.98,  'ESG_Base': 84,  'Est_CSR_Budget_M': 22},
-        {'Company': 'Citigroup',     'Industry': 'Finance',       'Employees': 239000,  'City': 'New York',       'Lat': 40.72, 'Lon': -74.01,  'ESG_Base': 83,  'Est_CSR_Budget_M': 58},
-        {'Company': 'State Street',  'Industry': 'Finance',       'Employees': 42000,   'City': 'Boston',         'Lat': 42.35, 'Lon': -71.05,  'ESG_Base': 81,  'Est_CSR_Budget_M': 14},
-        {'Company': 'BlackRock',     'Industry': 'Finance',       'Employees': 20000,   'City': 'New York',       'Lat': 40.76, 'Lon': -73.97,  'ESG_Base': 87,  'Est_CSR_Budget_M': 9},
-        {'Company': 'Visa',          'Industry': 'Finance',       'Employees': 26500,   'City': 'San Francisco',  'Lat': 37.67, 'Lon': -122.10, 'ESG_Base': 86,  'Est_CSR_Budget_M': 11},
-        {'Company': 'Mastercard',    'Industry': 'Finance',       'Employees': 29000,   'City': 'New York',       'Lat': 40.73, 'Lon': -73.99,  'ESG_Base': 88,  'Est_CSR_Budget_M': 12},
-
-        # ── HEALTHCARE ──────────────────────────────────────────────────────
-        {'Company': 'UnitedHealth',  'Industry': 'Healthcare',    'Employees': 400000,  'City': 'Minneapolis',    'Lat': 44.97, 'Lon': -93.26,  'ESG_Base': 86,  'Est_CSR_Budget_M': 95},
-        {'Company': 'Johnson & Johnson','Industry':'Healthcare',  'Employees': 152000,  'City': 'New York',       'Lat': 40.49, 'Lon': -74.44,  'ESG_Base': 91,  'Est_CSR_Budget_M': 40},
-        {'Company': 'Pfizer',        'Industry': 'Healthcare',    'Employees': 83000,   'City': 'New York',       'Lat': 40.75, 'Lon': -73.97,  'ESG_Base': 92,  'Est_CSR_Budget_M': 25},
-        {'Company': 'Merck',         'Industry': 'Healthcare',    'Employees': 69000,   'City': 'New York',       'Lat': 40.70, 'Lon': -74.30,  'ESG_Base': 89,  'Est_CSR_Budget_M': 20},
-        {'Company': 'AbbVie',        'Industry': 'Healthcare',    'Employees': 50000,   'City': 'Chicago',        'Lat': 42.30, 'Lon': -87.88,  'ESG_Base': 87,  'Est_CSR_Budget_M': 16},
-        {'Company': 'Biogen',        'Industry': 'Healthcare',    'Employees': 8700,    'City': 'Boston',         'Lat': 42.36, 'Lon': -71.08,  'ESG_Base': 82,  'Est_CSR_Budget_M': 5},
-        {'Company': 'Vertex Pharma', 'Industry': 'Healthcare',    'Employees': 4800,    'City': 'Boston',         'Lat': 42.35, 'Lon': -71.04,  'ESG_Base': 79,  'Est_CSR_Budget_M': 3},
-        {'Company': 'CVS Health',    'Industry': 'Healthcare',    'Employees': 295000,  'City': 'Boston',         'Lat': 42.36, 'Lon': -71.06,  'ESG_Base': 83,  'Est_CSR_Budget_M': 68},
-        {'Company': 'Elevance Health','Industry':'Healthcare',    'Employees': 98000,   'City': 'Chicago',        'Lat': 41.90, 'Lon': -87.61,  'ESG_Base': 80,  'Est_CSR_Budget_M': 28},
-        {'Company': 'Humana',        'Industry': 'Healthcare',    'Employees': 67000,   'City': 'Chicago',        'Lat': 41.88, 'Lon': -87.65,  'ESG_Base': 78,  'Est_CSR_Budget_M': 18},
-
-        # ── MANUFACTURING ───────────────────────────────────────────────────
-        {'Company': 'Boeing',        'Industry': 'Manufacturing', 'Employees': 156000,  'City': 'Chicago',        'Lat': 41.88, 'Lon': -87.63,  'ESG_Base': 75,  'Est_CSR_Budget_M': 22},
-        {'Company': 'General Motors','Industry': 'Manufacturing', 'Employees': 167000,  'City': 'Detroit',        'Lat': 42.33, 'Lon': -83.04,  'ESG_Base': 82,  'Est_CSR_Budget_M': 28},
-        {'Company': 'Ford Motor',    'Industry': 'Manufacturing', 'Employees': 173000,  'City': 'Detroit',        'Lat': 42.30, 'Lon': -83.21,  'ESG_Base': 80,  'Est_CSR_Budget_M': 25},
-        {'Company': 'Lockheed Martin','Industry':'Manufacturing', 'Employees': 116000,  'City': 'Washington DC',  'Lat': 39.02, 'Lon': -77.14,  'ESG_Base': 70,  'Est_CSR_Budget_M': 16},
-        {'Company': 'Honeywell',     'Industry': 'Manufacturing', 'Employees': 98000,   'City': 'Charlotte',      'Lat': 35.21, 'Lon': -80.82,  'ESG_Base': 76,  'Est_CSR_Budget_M': 14},
-        {'Company': 'Caterpillar',   'Industry': 'Manufacturing', 'Employees': 109000,  'City': 'Chicago',        'Lat': 41.86, 'Lon': -87.68,  'ESG_Base': 74,  'Est_CSR_Budget_M': 15},
-        {'Company': '3M',            'Industry': 'Manufacturing', 'Employees': 92000,   'City': 'Minneapolis',    'Lat': 44.95, 'Lon': -93.10,  'ESG_Base': 77,  'Est_CSR_Budget_M': 12},
-
-        # ── ENERGY ──────────────────────────────────────────────────────────
-        {'Company': 'ExxonMobil',    'Industry': 'Energy',        'Employees': 62000,   'City': 'Houston',        'Lat': 29.76, 'Lon': -95.36,  'ESG_Base': 65,  'Est_CSR_Budget_M': 14},
-        {'Company': 'Chevron',       'Industry': 'Energy',        'Employees': 43000,   'City': 'San Francisco',  'Lat': 37.76, 'Lon': -121.95, 'ESG_Base': 68,  'Est_CSR_Budget_M': 10},
-        {'Company': 'Valero Energy', 'Industry': 'Energy',        'Employees': 9700,    'City': 'Houston',        'Lat': 29.42, 'Lon': -98.49,  'ESG_Base': 60,  'Est_CSR_Budget_M': 4},
-        {'Company': 'NextEra Energy','Industry': 'Energy',        'Employees': 14300,   'City': 'Charlotte',      'Lat': 35.23, 'Lon': -80.86,  'ESG_Base': 82,  'Est_CSR_Budget_M': 6},
-
-        # ── RETAIL ──────────────────────────────────────────────────────────
-        {'Company': 'Walmart',       'Industry': 'Retail',        'Employees': 2100000, 'City': 'Chicago',        'Lat': 41.88, 'Lon': -87.64,  'ESG_Base': 79,  'Est_CSR_Budget_M': 240},
-        {'Company': 'Target',        'Industry': 'Retail',        'Employees': 415000,  'City': 'Minneapolis',    'Lat': 44.98, 'Lon': -93.28,  'ESG_Base': 84,  'Est_CSR_Budget_M': 55},
-        {'Company': 'Costco',        'Industry': 'Retail',        'Employees': 316000,  'City': 'Seattle',        'Lat': 47.57, 'Lon': -122.18, 'ESG_Base': 81,  'Est_CSR_Budget_M': 42},
-        {'Company': "Lowe's",        'Industry': 'Retail',        'Employees': 285000,  'City': 'Charlotte',      'Lat': 35.24, 'Lon': -80.83,  'ESG_Base': 77,  'Est_CSR_Budget_M': 35},
-
-        # ── TELECOM ─────────────────────────────────────────────────────────
-        {'Company': 'AT&T',          'Industry': 'Telecom',       'Employees': 160000,  'City': 'Chicago',        'Lat': 41.89, 'Lon': -87.61,  'ESG_Base': 76,  'Est_CSR_Budget_M': 30},
-        {'Company': 'Verizon',       'Industry': 'Telecom',       'Employees': 105000,  'City': 'New York',       'Lat': 40.76, 'Lon': -73.98,  'ESG_Base': 78,  'Est_CSR_Budget_M': 22},
-        {'Company': 'T-Mobile',      'Industry': 'Telecom',       'Employees': 71000,   'City': 'Seattle',        'Lat': 47.62, 'Lon': -122.32, 'ESG_Base': 80,  'Est_CSR_Budget_M': 16},
-
-        # ── LOGISTICS ───────────────────────────────────────────────────────
-        {'Company': 'FedEx',         'Industry': 'Logistics',     'Employees': 547000,  'City': 'Chicago',        'Lat': 41.87, 'Lon': -87.65,  'ESG_Base': 73,  'Est_CSR_Budget_M': 70},
-        {'Company': 'UPS',           'Industry': 'Logistics',     'Employees': 540000,  'City': 'New York',       'Lat': 40.74, 'Lon': -73.96,  'ESG_Base': 74,  'Est_CSR_Budget_M': 68},
-    ]
-    return pd.DataFrame(records)
+    @property
+    def grade_label(self) -> str:
+        return f"{self.grade_cfg['emoji']}  {self.grade_key}  ·  {self.grade_cfg['label']}"
 
 
-# ══════════════════════════════════════════════════════════════════════════════
-#  SCORING ENGINE — Goodera Fit Index
-# ══════════════════════════════════════════════════════════════════════════════
+@dataclass
+class Vendor:
+    name:             str
+    turnaround_days:  float
+    cost_efficiency:  float
+    reliability_pct:  float
+    region:           str   = "All India"
+    notes:            str   = ""
+    composite_score:  float = 0.0
+    is_preferred:     bool  = False
+    tier:             str   = ""   # Tier 1 / Tier 2 / Tier 3
 
-def calculate_fit_index(df: pd.DataFrame) -> pd.DataFrame:
-    """
-    Computes the proprietary Goodera Fit Index (0–100) for each prospect.
+# ─────────────────────────────────────────────────────────────────────────────
+# CORE LOGIC
+# ─────────────────────────────────────────────────────────────────────────────
+def _score_to_grade_key(score: float) -> str:
+    if score >= 90: return "A+"
+    if score >= 80: return "A"
+    if score >= 70: return "B"
+    if score >= 60: return "C"
+    return "D"
 
-    Mathematical Framework:
-        FIT = (Employee_Score × 0.35)
-            + (ESG_Score       × 0.25)
-            + (Industry_Score  × 0.20)
-            + (Geo_Score       × 0.20)
+def _score_colour(score: float) -> str:
+    if score >= 75: return "#05e89b"
+    if score >= 60: return "#fbbf2a"
+    return "#f04f6a"
 
-    Normalization Strategy:
-        - Employee Scale: Min-max normalized across the entire evaluated universe
-          to ensure relative proportionality (largest org = 100, smallest = 0)
-        - ESG Score:  Passed through as-is (already on 0–100 scale per our data model)
-        - Industry:   Categorical lookup against INDUSTRY_SCORES dict
-        - Geo:        Binary hub classification (Tier-1 city = 100, other = 50)
+def _zone_colour(zone: str) -> str:
+    return {"green": "#05e89b", "amber": "#fbbf2a", "red": "#f04f6a"}.get(zone, "#9ba8b5")
 
-    Edge Cases Handled:
-        - Single-record datasets (emp_max == emp_min) → neutral score of 50
-        - Unknown industries → fallback to 60 (below-average propensity)
-        - Empty DataFrames → returns immediately with zero-row output
-    """
-    if df.empty:
-        return df
+def _normalise(value: float, lo: float, hi: float) -> float:
+    return (value - lo) / (hi - lo) if hi != lo else 0.5
 
-    df = df.copy()
+def compute_vendor_scores(vendors: list[Vendor]) -> list[Vendor]:
+    if len(vendors) < 2:
+        if vendors:
+            vendors[0].composite_score = 1.0
+            vendors[0].is_preferred    = True
+            vendors[0].tier            = "Tier 1"
+        return vendors
 
-    # ── Pillar 1: Employee Scale (35%) ──────────────────────────────────────
-    emp_min, emp_max = df['Employees'].min(), df['Employees'].max()
-    if emp_max > emp_min:
-        df['Score_Employee'] = ((df['Employees'] - emp_min) / (emp_max - emp_min)) * 100
-    else:
-        df['Score_Employee'] = 50.0   # Neutral score if only one company remains
+    reliabilities = [v.reliability_pct  for v in vendors]
+    costs         = [v.cost_efficiency  for v in vendors]
+    turnarounds   = [v.turnaround_days  for v in vendors]
+    r_lo, r_hi    = min(reliabilities),  max(reliabilities)
+    c_lo, c_hi    = min(costs),          max(costs)
+    t_lo, t_hi    = min(turnarounds),    max(turnarounds)
 
-    # ── Pillar 2: ESG / CSR Priority (25%) ──────────────────────────────────
-    df['Score_ESG'] = df['ESG_Base'].clip(0, 100)  # Defensive clipping
+    for v in vendors:
+        r_n  = _normalise(v.reliability_pct,               r_lo, r_hi)
+        c_n  = _normalise(v.cost_efficiency,               c_lo, c_hi)
+        it_n = _normalise(t_hi - v.turnaround_days,        0,    t_hi - t_lo) if t_hi != t_lo else 0.5
+        v.composite_score = round(r_n * 0.40 + c_n * 0.35 + it_n * 0.25, 4)
 
-    # ── Pillar 3: Vertical Industry Spend Modifier (20%) ────────────────────
-    df['Score_Industry'] = df['Industry'].map(INDUSTRY_SCORES).fillna(60.0)
-
-    # ── Pillar 4: US Market Presence / Geo Coverage (20%) ───────────────────
-    df['Score_Geo'] = df['City'].apply(lambda c: 100.0 if c in TIER_1_HUBS else 50.0)
-
-    # ── Final Weighted Fit Index ─────────────────────────────────────────────
-    df['Fit_Index'] = (
-        (df['Score_Employee'] * WEIGHTS['employee_scale'])  +
-        (df['Score_ESG']      * WEIGHTS['esg_priority'])    +
-        (df['Score_Industry'] * WEIGHTS['industry_spend'])  +
-        (df['Score_Geo']      * WEIGHTS['market_presence'])
-    ).round(1)
-
-    # ── Derived Columns ──────────────────────────────────────────────────────
-    df['Tier']            = df['Fit_Index'].apply(get_tier)
-    df['Hub_Flag']        = df['City'].apply(lambda c: "✅ Tier-1 Hub" if c in TIER_1_HUBS else "📍 Secondary")
-    df['Employees_FMT']   = df['Employees'].apply(lambda e: f"{e/1000:.0f}K" if e >= 1000 else str(e))
-    df['CSR_Budget_FMT']  = df['Est_CSR_Budget_M'].apply(lambda b: f"${b}M")
-    df['ESG_Label']       = pd.cut(df['ESG_Base'], bins=[0,69,79,89,100],
-                                    labels=['Low','Moderate','High','Exceptional'])
-
-    return df
+    ranked = sorted(vendors, key=lambda v: v.composite_score, reverse=True)
+    total  = len(ranked)
+    for i, v in enumerate(ranked):
+        v.is_preferred = (i == 0)
+        if   i < total * 0.33: v.tier = "Tier 1"
+        elif i < total * 0.66: v.tier = "Tier 2"
+        else:                   v.tier = "Tier 3"
+    return vendors
 
 
-# ══════════════════════════════════════════════════════════════════════════════
-#  HELPER: KPI Card HTML Generator
-# ══════════════════════════════════════════════════════════════════════════════
+PLAYBOOK_CATALOGUE: dict[str, dict[str, str]] = {
+    "logistics": {
+        "dimension":   "Logistics & Setup",
+        "signal":      "Material delivery delay / venue not ready at T-0",
+        "root_causes": "Procurement lead time underestimated; vendor SLA breach; last-mile logistics failure",
+        "immediate":   "① Activate backup kit buffer (standard: 15% buffer stock).\n② Call vendor escalation point immediately.\n③ Reroute from nearest fulfillment hub.",
+        "systemic":    "Enforce T-5 day delivery SLA with penalty clause. Build a regional buffer inventory playbook.",
+        "owner":       "Central Logistics Team",
+        "kpi":         "Kit delivery by T-2 | Setup completion by T-1 hr",
+        "priority":    "P1",
+    },
+    "host": {
+        "dimension":   "Host Quality",
+        "signal":      "Low crowd energy / icebreaker failure / timeline drift",
+        "root_causes": "Host not briefed on event arc; no run-of-show document; over-reliance on improvisation",
+        "immediate":   "① Co-facilitate with CSR coordinator immediately.\n② Distribute printed run-of-show to all leads.\n③ Inject energy break / team activity.",
+        "systemic":    "Mandatory host briefing call 48 hrs pre-event. Score host on micro-criteria post every event.",
+        "owner":       "Program Delivery Team",
+        "kpi":         "Volunteer NPS ≥ 75 | Timeline adherence ≥ 90%",
+        "priority":    "P1",
+    },
+    "volunteer": {
+        "dimension":   "Volunteer Engagement",
+        "signal":      "Volunteers idle / confused about roles / low energy mid-event",
+        "root_causes": "Insufficient pre-event orientation; task ambiguity; no recognition loops",
+        "immediate":   "① Redistribute role cards on the spot.\n② Announce a mid-event milestone celebration.\n③ Assign team leads to each pod.",
+        "systemic":    "Share digital role cards 72 hrs prior. Implement live tally visibility. Add micro-recognition at 25/50/75% milestones.",
+        "owner":       "Volunteer Success Team",
+        "kpi":         "Role clarity score ≥ 85% | Active participation rate ≥ 90%",
+        "priority":    "P1",
+    },
+    "impact": {
+        "dimension":   "Impact Delivery",
+        "signal":      "Output units below target at T+1 hr check-in",
+        "root_causes": "Targets set without historical baseline; material shortage; workflow bottleneck at packaging station",
+        "immediate":   "① Recalibrate live target based on current pace.\n② Deploy real-time tally tracker.\n③ Merge underperforming stations.",
+        "systemic":    "Build a per-event-type capacity model (volunteers × minutes → units). Lock targets 7 days prior.",
+        "owner":       "Category / Impact Team",
+        "kpi":         "Target achievement ≥ 95% | Zero material stockout",
+        "priority":    "P2",
+    },
+    "post_event": {
+        "dimension":   "Post-Event Comms",
+        "signal":      "Survey response rate < 40% | No impact report within 72 hrs",
+        "root_causes": "Survey link not sent within golden window (2 hrs post-event); debrief not scheduled; impact numbers not consolidated",
+        "immediate":   "① Send QR-code survey link immediately.\n② Book stakeholder debrief within 24 hrs.\n③ Pull photo evidence pack.",
+        "systemic":    "Automate post-event survey via WhatsApp + email at T+30 min. Template impact report in 4-hr turnaround SLA.",
+        "owner":       "Client Success & Comms Team",
+        "kpi":         "Survey response ≥ 70% | Impact report within 72 hrs",
+        "priority":    "P2",
+    },
+}
 
-def kpi_card(label: str, value: str, sub: str, color: str = "blue") -> str:
+def generate_playbook_html(red_zones: list[DimensionScore]) -> str:
+    if not red_zones:
+        return ""
+    rows = ""
+    for i, dim in enumerate(red_zones, 1):
+        cat  = PLAYBOOK_CATALOGUE.get(dim.key, {})
+        p    = cat.get("priority", "P2")
+        chip = f'<span class="chip chip-red">{p}</span>'
+        rows += f"""
+        <div class="playbook-row">
+            <div class="playbook-idx">{chip} Issue #{i} · {cat.get('dimension', dim.label)}</div>
+            <div style="display:grid; grid-template-columns:1fr 1fr; gap:1rem; margin-top:0.6rem;">
+                <div>
+                    <div class="playbook-label">Signal Detected</div>
+                    <div class="playbook-val">{cat.get('signal','—')}</div>
+                </div>
+                <div>
+                    <div class="playbook-label">Root Cause Hypothesis</div>
+                    <div class="playbook-val">{cat.get('root_causes','—')}</div>
+                </div>
+                <div>
+                    <div class="playbook-label">🔥 Immediate Fix</div>
+                    <div class="playbook-val" style="white-space:pre-line;">{cat.get('immediate','—')}</div>
+                </div>
+                <div>
+                    <div class="playbook-label">🛠 Systemic Fix</div>
+                    <div class="playbook-val">{cat.get('systemic','—')}</div>
+                </div>
+            </div>
+            <div style="margin-top:0.7rem; display:flex; gap:1rem;">
+                <div>
+                    <span class="playbook-label">Owner: </span>
+                    <span class="playbook-val">{cat.get('owner','Central Ops')}</span>
+                </div>
+                <div>
+                    <span class="playbook-label">KPI Gate: </span>
+                    <span class="playbook-val">{cat.get('kpi','—')}</span>
+                </div>
+            </div>
+        </div>"""
     return f"""
-    <div class="kpi-card {color}">
-        <div class="kpi-label">{label}</div>
-        <div class="kpi-value">{value}</div>
-        <div class="kpi-sub">{sub}</div>
-    </div>
-    """
+    <div class="playbook-wrap">
+        <div class="playbook-title">🚨 Automated Ops Playbook — {len(red_zones)} Red Zone(s) Detected</div>
+        {rows}
+    </div>"""
 
+def generate_playbook_text(red_zones: list[DimensionScore]) -> str:
+    if not red_zones:
+        return "No red zones detected — all dimensions above threshold."
+    lines = ["AUTOMATED OPS PLAYBOOK", "=" * 60]
+    for i, dim in enumerate(red_zones, 1):
+        cat = PLAYBOOK_CATALOGUE.get(dim.key, {})
+        lines += [
+            f"\n[ISSUE #{i}] {cat.get('dimension', dim.label)}  |  Priority: {cat.get('priority','P2')}",
+            f"  Signal       : {cat.get('signal','')}",
+            f"  Root Cause   : {cat.get('root_causes','')}",
+            f"  Immediate Fix: {cat.get('immediate','').replace(chr(10), ' | ')}",
+            f"  Systemic Fix : {cat.get('systemic','')}",
+            f"  Owner        : {cat.get('owner','')}",
+            f"  KPI Gate     : {cat.get('kpi','')}",
+        ]
+    return "\n".join(lines)
 
-# ══════════════════════════════════════════════════════════════════════════════
-#  SIDEBAR — Controls & Filters
-# ══════════════════════════════════════════════════════════════════════════════
+# ─────────────────────────────────────────────────────────────────────────────
+# VISUALIZATIONS
+# ─────────────────────────────────────────────────────────────────────────────
+PLOT_LAYOUT = dict(
+    paper_bgcolor="rgba(0,0,0,0)",
+    plot_bgcolor="rgba(0,0,0,0)",
+    font=dict(family="IBM Plex Mono, monospace", color="#9ba8b5", size=11),
+    margin=dict(l=10, r=10, t=36, b=10),
+    legend=dict(bgcolor="rgba(0,0,0,0)", font=dict(size=10)),
+)
 
-def render_sidebar(scored_df: pd.DataFrame):
-    """Renders the sidebar with filters, methodology breakdown, and metadata."""
-    with st.sidebar:
-        st.markdown("""
-        <div style='font-family: Syne, sans-serif; font-size: 1.05rem; font-weight: 700; 
-             color: #c9e1f5; padding: 8px 0 16px 0; letter-spacing: -0.2px;'>
-            ⚙️ Intelligence Controls
-        </div>
-        """, unsafe_allow_html=True)
+def build_radar(dimensions: list[DimensionScore]) -> go.Figure:
+    labels  = [f"{DIMENSION_ICONS[d.key]} {d.label}" for d in dimensions]
+    actuals = [d.raw_score for d in dimensions]
+    target  = [75.0] * len(dimensions)
 
-        # ── Industry Filter ──────────────────────────────────────────────────
-        all_industries = sorted(scored_df['Industry'].unique().tolist())
-        st.markdown('<div class="sidebar-section-title">Filter by Industry</div>', unsafe_allow_html=True)
-        selected_industries = st.multiselect(
-            label="Industries",
-            options=all_industries,
-            default=all_industries,
-            label_visibility="collapsed"
-        )
-
-        # ── Fit Score Filter ─────────────────────────────────────────────────
-        st.markdown('<br><div class="sidebar-section-title">Minimum Fit Index</div>', unsafe_allow_html=True)
-        min_fit = st.slider("Min Fit Score", min_value=0, max_value=100, value=0,
-                            label_visibility="collapsed")
-
-        # ── Hub Filter ───────────────────────────────────────────────────────
-        st.markdown('<br><div class="sidebar-section-title">Location Type</div>', unsafe_allow_html=True)
-        hub_filter = st.radio("Hub Type", ["All", "Tier-1 Hubs Only", "Secondary Markets"],
-                              label_visibility="collapsed")
-
-        st.divider()
-
-        # ── Methodology Reference ────────────────────────────────────────────
-        st.markdown("""
-        <div style='font-family: Syne, sans-serif; font-size: 0.9rem; font-weight: 700;
-             color: #c9e1f5; padding: 4px 0 12px 0;'>📐 Fit Index Methodology</div>
-        <div class="methodology-card">
-            <div class="pillar-row">
-                <div class="pillar-weight">35%</div>
-                <div>
-                    <div class="pillar-name">Employee Scale</div>
-                    <div class="pillar-desc">Addressable user base proxy</div>
-                </div>
-                <div class="pillar-bar-wrap"><div class="pillar-bar" style="width:100%;background:linear-gradient(90deg,#3182ce,#63b3ed)"></div></div>
-            </div>
-            <div class="pillar-row">
-                <div class="pillar-weight">25%</div>
-                <div>
-                    <div class="pillar-name">ESG/CSR Priority</div>
-                    <div class="pillar-desc">Sustainability commitment index</div>
-                </div>
-                <div class="pillar-bar-wrap"><div class="pillar-bar" style="width:71%;background:linear-gradient(90deg,#38a169,#68d391)"></div></div>
-            </div>
-            <div class="pillar-row">
-                <div class="pillar-weight">20%</div>
-                <div>
-                    <div class="pillar-name">Industry Spend</div>
-                    <div class="pillar-desc">Vertical CSR propensity</div>
-                </div>
-                <div class="pillar-bar-wrap"><div class="pillar-bar" style="width:57%;background:linear-gradient(90deg,#d69e2e,#f6e05e)"></div></div>
-            </div>
-            <div class="pillar-row">
-                <div class="pillar-weight">20%</div>
-                <div>
-                    <div class="pillar-name">Market Presence</div>
-                    <div class="pillar-desc">GTM coverage efficiency</div>
-                </div>
-                <div class="pillar-bar-wrap"><div class="pillar-bar" style="width:57%;background:linear-gradient(90deg,#805ad5,#b794f4)"></div></div>
-            </div>
-        </div>
-        """, unsafe_allow_html=True)
-
-        st.divider()
-        st.markdown(f"""
-        <div style='font-size: 0.72rem; color: #2d4a6b; font-family: DM Mono, monospace; line-height: 1.8;'>
-            🕒 Last refreshed: {datetime.now().strftime('%b %d, %Y %H:%M')}<br>
-            📡 Data source: Synthesized (v2.0)<br>
-            🔢 Scoring model: Weighted Multi-Pillar<br>
-            🏢 Universe: Fortune 500-grade US cos
-        </div>
-        """, unsafe_allow_html=True)
-
-    return selected_industries, min_fit, hub_filter
-
-
-# ══════════════════════════════════════════════════════════════════════════════
-#  VISUALIZATION: INDUSTRY DISTRIBUTION DONUT
-# ══════════════════════════════════════════════════════════════════════════════
-
-def render_industry_donut(df: pd.DataFrame) -> go.Figure:
-    industry_counts = df['Industry'].value_counts().reset_index()
-    industry_counts.columns = ['Industry', 'Count']
-
-    colors = ['#3182ce','#38a169','#d69e2e','#e53e3e','#805ad5','#319795','#dd6b20','#2d3748']
-
-    fig = go.Figure(go.Pie(
-        labels=industry_counts['Industry'],
-        values=industry_counts['Count'],
-        hole=0.60,
-        marker=dict(colors=colors[:len(industry_counts)],
-                    line=dict(color='#0b1523', width=2)),
-        textinfo='label+percent',
-        textfont=dict(size=11, color='#c9e1f5', family='DM Sans'),
-        hovertemplate='<b>%{label}</b><br>Count: %{value}<br>Share: %{percent}<extra></extra>'
-    ))
-    fig.add_annotation(text=f"<b>{len(df)}</b><br><span style='font-size:10px'>Prospects</span>",
-                       font=dict(size=16, color='#e8f4fd', family='Syne'),
-                       showarrow=False, x=0.5, y=0.5)
-    fig.update_layout(
-        margin=dict(l=10, r=10, t=10, b=10),
-        paper_bgcolor='rgba(0,0,0,0)',
-        plot_bgcolor='rgba(0,0,0,0)',
-        showlegend=False,
-        height=260,
-    )
-    return fig
-
-
-# ══════════════════════════════════════════════════════════════════════════════
-#  VISUALIZATION: FIT INDEX DISTRIBUTION HISTOGRAM
-# ══════════════════════════════════════════════════════════════════════════════
-
-def render_score_histogram(df: pd.DataFrame) -> go.Figure:
     fig = go.Figure()
-    fig.add_trace(go.Histogram(
-        x=df['Fit_Index'],
-        nbinsx=20,
-        marker=dict(
-            color=df['Fit_Index'],
-            colorscale='Viridis',
-            line=dict(color='#0b1523', width=0.5)
-        ),
-        hovertemplate='Score: %{x}<br>Count: %{y}<extra></extra>',
-        name='Fit Index Distribution'
+    fig.add_trace(go.Scatterpolar(
+        r=target + [target[0]], theta=labels + [labels[0]],
+        mode="lines", name="Target  75",
+        line=dict(color="#fbbf2a", width=1.5, dash="dot"),
     ))
-    # Add tier threshold lines
-    for threshold, label, color in [(85, 'Tier 1', '#fbd38d'), (75, 'Tier 2', '#90cdf4'), (60, 'Tier 3', '#9ae6b4')]:
-        fig.add_vline(x=threshold, line_dash='dash', line_color=color, opacity=0.7,
-                      annotation_text=label, annotation_font_color=color,
-                      annotation_font_size=10, annotation_position='top right')
-
+    fig.add_trace(go.Scatterpolar(
+        r=actuals + [actuals[0]], theta=labels + [labels[0]],
+        mode="lines+markers", name="Event Score", fill="toself",
+        line=dict(color="#05e89b", width=2.5),
+        marker=dict(size=7, color="#05e89b"),
+        fillcolor="rgba(5,232,155,0.10)",
+    ))
     fig.update_layout(
-        paper_bgcolor='rgba(0,0,0,0)',
-        plot_bgcolor='rgba(0,0,0,0)',
-        font=dict(color='#7fb3d3', family='DM Sans'),
-        margin=dict(l=10, r=10, t=20, b=10),
-        height=260,
-        xaxis=dict(title='Fit Index Score', gridcolor='rgba(99,179,237,0.08)',
-                   tickfont=dict(size=10)),
-        yaxis=dict(title='Companies', gridcolor='rgba(99,179,237,0.08)',
-                   tickfont=dict(size=10)),
-        bargap=0.08,
-        showlegend=False,
+        **PLOT_LAYOUT,
+        polar=dict(
+            bgcolor="rgba(19,26,36,0.8)",
+            radialaxis=dict(visible=True, range=[0, 100], gridcolor="#1a2232", linecolor="#1a2232", tickfont=dict(size=9)),
+            angularaxis=dict(gridcolor="#1a2232", linecolor="#1a2232"),
+        ),
+        title=dict(text="Performance Radar", font=dict(family="Syne, sans-serif", size=14, color="#dde6ef")),
     )
     return fig
 
-
-# ══════════════════════════════════════════════════════════════════════════════
-#  VISUALIZATION: AVG FIT BY INDUSTRY BAR CHART
-# ══════════════════════════════════════════════════════════════════════════════
-
-def render_industry_bar(df: pd.DataFrame) -> go.Figure:
-    ind_stats = df.groupby('Industry').agg(
-        Avg_Fit=('Fit_Index', 'mean'),
-        Count=('Company', 'count'),
-        Avg_ESG=('ESG_Base', 'mean')
-    ).reset_index().sort_values('Avg_Fit', ascending=True)
+def build_dimension_bar(dimensions: list[DimensionScore]) -> go.Figure:
+    labels    = [f"{DIMENSION_ICONS[d.key]}  {d.label}" for d in dimensions]
+    actuals   = [round(d.weighted_score, 2)  for d in dimensions]
+    max_pts   = [round(d.max_possible,   2)  for d in dimensions]
+    bar_cols  = [_zone_colour(d.zone)        for d in dimensions]
 
     fig = go.Figure()
     fig.add_trace(go.Bar(
-        y=ind_stats['Industry'],
-        x=ind_stats['Avg_Fit'],
-        orientation='h',
-        marker=dict(
-            color=ind_stats['Avg_Fit'],
-            colorscale='Viridis',
-            line=dict(color='#0b1523', width=0.5)
-        ),
-        text=ind_stats['Avg_Fit'].round(1),
-        textposition='outside',
-        textfont=dict(size=10, color='#7fb3d3'),
-        hovertemplate='<b>%{y}</b><br>Avg Fit Index: %{x:.1f}<br>Companies: %{customdata}<extra></extra>',
-        customdata=ind_stats['Count'],
+        name="Max Points", y=labels, x=max_pts, orientation="h",
+        marker=dict(color="rgba(255,255,255,0.04)", line=dict(color="#1a2232", width=1)),
+    ))
+    fig.add_trace(go.Bar(
+        name="Weighted Score", y=labels, x=actuals, orientation="h",
+        marker=dict(color=bar_cols),
+        text=[f"{v:.1f} / {m:.1f}" for v, m in zip(actuals, max_pts)],
+        textposition="outside",
+        textfont=dict(family="IBM Plex Mono, monospace", size=10),
     ))
     fig.update_layout(
-        paper_bgcolor='rgba(0,0,0,0)',
-        plot_bgcolor='rgba(0,0,0,0)',
-        font=dict(color='#7fb3d3', family='DM Sans'),
-        margin=dict(l=0, r=40, t=10, b=10),
-        height=260,
-        xaxis=dict(title='Avg Fit Index', gridcolor='rgba(99,179,237,0.08)',
-                   range=[0, 110], tickfont=dict(size=10)),
-        yaxis=dict(gridcolor='rgba(0,0,0,0)', tickfont=dict(size=11)),
-        showlegend=False,
+        **PLOT_LAYOUT,
+        barmode="overlay",
+        xaxis=dict(title="Points", range=[0, 32], gridcolor="#1a2232", zeroline=False),
+        yaxis=dict(showgrid=False),
+        title=dict(text="Weighted Breakdown", font=dict(family="Syne, sans-serif", size=14, color="#dde6ef")),
     )
     return fig
 
-
-# ══════════════════════════════════════════════════════════════════════════════
-#  VISUALIZATION: GEOGRAPHIC INTELLIGENCE MAP
-# ══════════════════════════════════════════════════════════════════════════════
-
-def render_geo_map(df: pd.DataFrame) -> go.Figure:
-    # Jitter nearby points slightly to prevent complete overlap
-    np.random.seed(42)
-    df = df.copy()
-    df['Lat_J'] = df['Lat'] + np.random.uniform(-0.06, 0.06, len(df))
-    df['Lon_J'] = df['Lon'] + np.random.uniform(-0.08, 0.08, len(df))
-
-    fig = px.scatter_geo(
-        df,
-        lat='Lat_J',
-        lon='Lon_J',
-        color='Fit_Index',
-        size='Employees',
-        size_max=50,
-        hover_name='Company',
-        hover_data={
-            'Lat_J': False, 'Lon_J': False,
-            'Industry': True,
-            'City': True,
-            'Fit_Index': ':.1f',
-            'Employees': ':,',
-            'CSR_Budget_FMT': True,
-            'Tier': True,
-        },
-        color_continuous_scale="Viridis",
-        color_continuous_midpoint=df['Fit_Index'].median(),
-        scope='usa',
-        labels={'CSR_Budget_FMT': 'Est. CSR Budget', 'Fit_Index': 'Fit Index'},
-    )
-
-    fig.update_traces(
-        marker=dict(
-            opacity=0.85,
-            line=dict(width=1, color='rgba(255,255,255,0.25)')
-        )
-    )
-    fig.update_layout(
-        margin=dict(l=0, r=0, t=0, b=0),
-        height=500,
-        geo=dict(
-            bgcolor='rgba(0,0,0,0)',
-            lakecolor='rgba(15, 23, 36, 0.8)',
-            landcolor='rgba(17, 29, 46, 0.95)',
-            subunitcolor='rgba(99,179,237,0.15)',
-            countrycolor='rgba(99,179,237,0.3)',
-            showlakes=True,
-            showland=True,
-            showsubunits=True,
+def build_gauge(score: float, grade_colour: str) -> go.Figure:
+    fig = go.Figure(go.Indicator(
+        mode="gauge+number",
+        value=score,
+        number=dict(font=dict(family="Syne, sans-serif", size=40, color=grade_colour), suffix=" pts"),
+        gauge=dict(
+            axis=dict(range=[0, 100], tickcolor="#5e6e7f", tickfont=dict(size=9)),
+            bar=dict(color=grade_colour, thickness=0.25),
+            bgcolor="rgba(0,0,0,0)",
+            bordercolor="rgba(0,0,0,0)",
+            steps=[
+                dict(range=[0,  60], color="rgba(240,79,106,0.12)"),
+                dict(range=[60, 80], color="rgba(251,191,42,0.10)"),
+                dict(range=[80,100], color="rgba(5,232,155,0.08)"),
+            ],
+            threshold=dict(line=dict(color="#fbbf2a", width=2), thickness=0.7, value=75),
         ),
-        paper_bgcolor='rgba(0,0,0,0)',
-        coloraxis_colorbar=dict(
-            title=dict(text='Fit Index', font=dict(size=11, color='#7fb3d3')),
-            tickfont=dict(size=10, color='#7fb3d3'),
-            bgcolor='rgba(11,21,35,0.8)',
-            bordercolor='rgba(99,179,237,0.2)',
-            borderwidth=1,
-            len=0.6,
-        )
-    )
-    return fig
-
-
-# ══════════════════════════════════════════════════════════════════════════════
-#  VISUALIZATION: SCATTER — Employee Count vs ESG Score
-# ══════════════════════════════════════════════════════════════════════════════
-
-def render_esge_scatter(df: pd.DataFrame) -> go.Figure:
-    fig = px.scatter(
-        df,
-        x='Employees',
-        y='ESG_Base',
-        size='Fit_Index',
-        color='Industry',
-        hover_name='Company',
-        hover_data={'Employees': ':,', 'ESG_Base': True, 'Fit_Index': ':.1f', 'Industry': False},
-        size_max=30,
-        color_discrete_sequence=px.colors.qualitative.Set2,
-    )
-    fig.update_traces(marker=dict(opacity=0.82, line=dict(width=0.5, color='rgba(255,255,255,0.15)')))
+    ))
     fig.update_layout(
-        paper_bgcolor='rgba(0,0,0,0)',
-        plot_bgcolor='rgba(11,21,35,0.5)',
-        font=dict(color='#7fb3d3', family='DM Sans'),
-        margin=dict(l=10, r=10, t=20, b=10),
-        height=360,
-        xaxis=dict(title='Total Employees', gridcolor='rgba(99,179,237,0.06)',
-                   tickfont=dict(size=10)),
-        yaxis=dict(title='ESG Baseline Score', gridcolor='rgba(99,179,237,0.06)',
-                   tickfont=dict(size=10)),
-        legend=dict(
-            bgcolor='rgba(11,21,35,0.7)', bordercolor='rgba(99,179,237,0.15)',
-            borderwidth=1, font=dict(size=10, color='#7fb3d3')
-        ),
+        **PLOT_LAYOUT,
+        height=220,
+        title=dict(text="Total Score Gauge", font=dict(family="Syne, sans-serif", size=13, color="#dde6ef")),
     )
     return fig
 
+def build_vendor_chart(vendors: list[Vendor]) -> go.Figure:
+    sv     = sorted(vendors, key=lambda v: v.composite_score, reverse=True)
+    names  = [v.name for v in sv]
+    scores = [round(v.composite_score * 100, 1) for v in sv]
+    cols   = ["#05e89b" if v.is_preferred else ("#fbbf2a" if v.tier == "Tier 2" else "#3d9cf5") for v in sv]
 
-# ══════════════════════════════════════════════════════════════════════════════
-#  MAIN APPLICATION ENTRY POINT
-# ══════════════════════════════════════════════════════════════════════════════
+    fig = go.Figure(go.Bar(
+        x=scores, y=names, orientation="h",
+        marker=dict(color=cols, line=dict(color="rgba(0,0,0,0)")),
+        text=[f"{s:.1f}  [{v.tier}]" for s, v in zip(scores, sv)],
+        textposition="outside",
+        textfont=dict(family="IBM Plex Mono, monospace", size=10),
+    ))
+    fig.update_layout(
+        **PLOT_LAYOUT,
+        xaxis=dict(title="Composite Score", range=[0, 115], gridcolor="#1a2232", zeroline=False),
+        yaxis=dict(showgrid=False, autorange="reversed"),
+        title=dict(text="Vendor Intelligence Ranking", font=dict(family="Syne, sans-serif", size=14, color="#dde6ef")),
+    )
+    return fig
 
-def main():
+def build_spider_comparison(vendors: list[Vendor]) -> go.Figure:
+    cats = ["Reliability", "Cost Efficiency", "Speed", "Composite"]
+    fig  = go.Figure()
+    t_lo, t_hi = min(v.turnaround_days for v in vendors), max(v.turnaround_days for v in vendors)
 
-    # ── Data Pipeline ────────────────────────────────────────────────────────
-    raw_df          = load_prospect_data()
-    total_evaluated = len(raw_df)
+    for v in vendors:
+        speed = (1 - _normalise(v.turnaround_days, t_lo, t_hi)) * 100 if t_hi != t_lo else 50.0
+        vals  = [v.reliability_pct, v.cost_efficiency * 10, speed, v.composite_score * 100]
+        fig.add_trace(go.Scatterpolar(
+            r=vals + [vals[0]], theta=cats + [cats[0]],
+            mode="lines+markers", name=v.name, fill="toself",
+            fillcolor=f"rgba({_hex_to_rgb('#05e89b' if v.is_preferred else '#3d9cf5')},0.07)",
+            line=dict(width=2),
+        ))
+    fig.update_layout(
+        **PLOT_LAYOUT,
+        polar=dict(
+            bgcolor="rgba(19,26,36,0.8)",
+            radialaxis=dict(visible=True, range=[0, 100], gridcolor="#1a2232"),
+            angularaxis=dict(gridcolor="#1a2232"),
+        ),
+        title=dict(text="Vendor Comparison Radar", font=dict(family="Syne, sans-serif", size=14, color="#dde6ef")),
+    )
+    return fig
 
-    exclusion_mask  = raw_df['Company'].isin(EXCLUSION_LIST)
-    total_exclusions = exclusion_mask.sum()
-    filtered_df     = raw_df[~exclusion_mask].reset_index(drop=True)
+def _hex_to_rgb(hex_color: str) -> str:
+    h = hex_color.lstrip("#")
+    r, g, b = int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
+    return f"{r},{g},{b}"
 
-    scored_df       = calculate_fit_index(filtered_df)
-
-    # ── Sidebar Filters ───────────────────────────────────────────────────────
-    selected_industries, min_fit, hub_filter = render_sidebar(scored_df)
-
-    # Apply sidebar filters
-    view_df = scored_df[scored_df['Industry'].isin(selected_industries)].copy()
-    view_df = view_df[view_df['Fit_Index'] >= min_fit]
-    if hub_filter == "Tier-1 Hubs Only":
-        view_df = view_df[view_df['City'].isin(TIER_1_HUBS)]
-    elif hub_filter == "Secondary Markets":
-        view_df = view_df[~view_df['City'].isin(TIER_1_HUBS)]
-
-    top_25_df = view_df.nlargest(25, 'Fit_Index').reset_index(drop=True)
-    total_addressable_emp = top_25_df['Employees'].sum()
-    total_csr_budget = top_25_df['Est_CSR_Budget_M'].sum()
-    avg_fit_score = top_25_df['Fit_Index'].mean() if not top_25_df.empty else 0
-    tier1_count = (top_25_df['Fit_Index'] >= 85).sum() if not top_25_df.empty else 0
-
-    # ════════════════════════════════════════════════════════════════════════
-    #  PAGE HEADER
-    # ════════════════════════════════════════════════════════════════════════
-
-    st.markdown("""
-    <div class="page-header">
-        <div class="page-badge">📡 GTM Intelligence Platform — v2.0</div>
-        <div class="page-title">Goodera US Prospect Intelligence Map</div>
-        <div class="page-subtitle">
-            Automated lead scoring, exclusion filtering, and geographic intelligence for 
-            high-value corporate CSR platform expansion targets across the United States.
-        </div>
-    </div>
-    """, unsafe_allow_html=True)
-
-    # ════════════════════════════════════════════════════════════════════════
-    #  KPI BANNER — 5-Column Executive Summary
-    # ════════════════════════════════════════════════════════════════════════
-
-    c1, c2, c3, c4, c5 = st.columns(5)
-    with c1:
-        st.markdown(kpi_card(
-            "Universe Evaluated", str(total_evaluated),
-            "Fortune 500-grade US cos", "blue"
-        ), unsafe_allow_html=True)
-    with c2:
-        st.markdown(kpi_card(
-            "Active Clients Excluded", str(total_exclusions),
-            "IBM · ServiceNow · Amazon", "red"
-        ), unsafe_allow_html=True)
-    with c3:
-        st.markdown(kpi_card(
-            "Avg Fit Score (Top 25)", f"{avg_fit_score:.1f}",
-            "Out of 100.0 possible", "green"
-        ), unsafe_allow_html=True)
-    with c4:
-        st.markdown(kpi_card(
-            "Addressable Employees", f"{total_addressable_emp/1_000_000:.2f}M",
-            "Top 25 combined headcount", "blue"
-        ), unsafe_allow_html=True)
-    with c5:
-        st.markdown(kpi_card(
-            "Est. CSR Budget Pool", f"${total_csr_budget}M",
-            "Top 25 combined potential", "amber"
-        ), unsafe_allow_html=True)
-
-    st.markdown("<br>", unsafe_allow_html=True)
-
-    # ════════════════════════════════════════════════════════════════════════
-    #  ANALYTICS OVERVIEW — 3 mini charts
-    # ════════════════════════════════════════════════════════════════════════
-
-    st.markdown("""
-    <div class="section-header">
-        <span class="section-title">📊 Prospect Universe Analytics</span>
-        <span class="section-pill">OVERVIEW</span>
-    </div>
-    <div class="section-desc">
-        Distribution analysis across the full filtered prospect universe — before Top-25 isolation.
-        Use these panels to validate scoring spread and identify vertical concentration risk.
-    </div>
-    """, unsafe_allow_html=True)
-
-    ch1, ch2, ch3 = st.columns([1, 1.2, 1.3])
-    with ch1:
-        st.markdown("<p style='font-size:0.8rem;color:#4a7fa5;font-weight:600;text-transform:uppercase;letter-spacing:0.8px;margin-bottom:6px;'>Industry Composition</p>", unsafe_allow_html=True)
-        st.plotly_chart(render_industry_donut(view_df), use_container_width=True, config={'displayModeBar': False})
-    with ch2:
-        st.markdown("<p style='font-size:0.8rem;color:#4a7fa5;font-weight:600;text-transform:uppercase;letter-spacing:0.8px;margin-bottom:6px;'>Score Distribution + Tier Thresholds</p>", unsafe_allow_html=True)
-        st.plotly_chart(render_score_histogram(view_df), use_container_width=True, config={'displayModeBar': False})
-    with ch3:
-        st.markdown("<p style='font-size:0.8rem;color:#4a7fa5;font-weight:600;text-transform:uppercase;letter-spacing:0.8px;margin-bottom:6px;'>Avg Fit Index by Vertical</p>", unsafe_allow_html=True)
-        st.plotly_chart(render_industry_bar(view_df), use_container_width=True, config={'displayModeBar': False})
-
-    # Inline insight
-    if not view_df.empty:
-        top_ind = view_df.groupby('Industry')['Fit_Index'].mean().idxmax()
-        top_ind_score = view_df.groupby('Industry')['Fit_Index'].mean().max()
-        st.markdown(f"""
-        <div class="insight-box green">
-            🔍 <b>Scoring Insight:</b> <b>{top_ind}</b> is the highest-scoring vertical 
-            with an average Fit Index of <b>{top_ind_score:.1f}</b> — driven by elevated ESG commitment 
-            and strong CSR platform procurement history. Prioritize AE outreach here for fastest pipeline velocity.
-        </div>
-        """, unsafe_allow_html=True)
-
-    st.divider()
-
-    # ════════════════════════════════════════════════════════════════════════
-    #  SECTION 1 — TOP 25 PROSPECT RANKINGS
-    # ════════════════════════════════════════════════════════════════════════
-
-    st.markdown(f"""
-    <div class="section-header">
-        <span class="section-title">🏆 Top 25 US Expansion Targets</span>
-        <span class="section-pill">RANKED BY FIT INDEX</span>
-    </div>
-    <div class="section-desc">
-        Dynamically ranked by Goodera Fit Index. 
-        <b style='color:#fbd38d'>🥇 Tier 1 (≥85)</b> accounts represent immediate outreach priorities.
-        Click column headers to re-sort. Download the full ranked list below.
-    </div>
-    """, unsafe_allow_html=True)
-
-    if top_25_df.empty:
-        st.warning("⚠️  No prospects match the current filter configuration. Adjust sidebar filters to expand the view.")
-        return
-
-    # ── Table Formatting ─────────────────────────────────────────────────────
-    rank_df = top_25_df[[
-        'Company', 'Industry', 'City', 'Employees_FMT',
-        'CSR_Budget_FMT', 'ESG_Base', 'Fit_Index', 'Hub_Flag', 'Tier'
-    ]].copy()
-
-    rank_df.index = rank_df.index + 1   # 1-indexed ranks
-    rank_df.index.name = "Rank"
-
-    rank_df.columns = [
-        'Company', 'Industry', 'HQ City', 'Headcount',
-        'Est. CSR Budget', 'ESG Score', 'Fit Index', 'Hub Status', 'Prospect Tier'
+# ─────────────────────────────────────────────────────────────────────────────
+# EXPORT BUILDERS
+# ─────────────────────────────────────────────────────────────────────────────
+def export_scorecard_txt(sc: EventScorecard) -> str:
+    sep = "─" * 62
+    lines = [
+        "  GOODERA OPERATIONS & EVENT QUALITY SCORECARD",
+        f"  Generated : {datetime.now().strftime('%d %b %Y, %H:%M IST')}",
+        sep,
+        f"  Event     : {sc.event_name}",
+        f"  Date      : {sc.event_date}  |  Location  : {sc.location}",
+        f"  Type      : {sc.event_type}  |  Headcount : {sc.headcount}",
+        "",
+        f"  TOTAL SCORE : {sc.total_score:.1f} / 100",
+        f"  GRADE       : {sc.grade_label}",
+        f"  RED ZONES   : {len(sc.red_zones)}  |  AMBER ZONES : {len(sc.amber_zones)}",
+        "",
+        sep,
+        f"  {'DIMENSION':<26} {'RAW':>5}  {'WEIGHTED':>9}  {'MAX':>5}  {'ZONE':>6}",
+        f"  {sep}",
     ]
+    for d in sc.dimensions:
+        zone = d.zone.upper()
+        lines.append(f"  {d.label:<26} {d.raw_score:>5.0f}  {d.weighted_score:>9.2f}  {d.max_possible:>5.1f}  {zone:>6}")
+    lines += [
+        "",
+        sep,
+        generate_playbook_text(sc.red_zones),
+    ]
+    return "\n".join(lines)
 
-    styled = (
-        rank_df.style
-        .background_gradient(subset=['Fit Index'], cmap='YlGn', vmin=0, vmax=100)
-        .background_gradient(subset=['ESG Score'],  cmap='Blues', vmin=60, vmax=100)
-        .set_properties(**{
-            'font-size': '13px',
-            'font-family': 'DM Sans, sans-serif',
-        })
-        .format({'Fit Index': '{:.1f}', 'ESG Score': '{:.0f}'})
-    )
+def export_scorecard_json(sc: EventScorecard) -> str:
+    data = {
+        "event": {
+            "name": sc.event_name, "date": sc.event_date,
+            "location": sc.location, "type": sc.event_type, "headcount": sc.headcount,
+        },
+        "scores": {
+            "total": round(sc.total_score, 2),
+            "grade": sc.grade_key,
+            "dimensions": [
+                {"key": d.key, "label": d.label, "raw": d.raw_score,
+                 "weighted": round(d.weighted_score, 2), "zone": d.zone}
+                for d in sc.dimensions
+            ],
+        },
+        "red_zones":   [d.key for d in sc.red_zones],
+        "amber_zones": [d.key for d in sc.amber_zones],
+        "generated_at": datetime.now().isoformat(),
+    }
+    return json.dumps(data, indent=2)
 
-    st.dataframe(styled, use_container_width=True, height=450)
+def export_vendor_csv(vendors: list[Vendor]) -> str:
+    out = io.StringIO()
+    w   = csv.writer(out)
+    w.writerow(["Rank", "Vendor", "Region", "Turnaround (days)", "Cost Efficiency (/10)",
+                "Reliability (%)", "Composite Score", "Tier", "Preferred", "Notes"])
+    for i, v in enumerate(sorted(vendors, key=lambda x: x.composite_score, reverse=True), 1):
+        w.writerow([i, v.name, v.region, v.turnaround_days, v.cost_efficiency,
+                    v.reliability_pct, round(v.composite_score, 4),
+                    v.tier, "YES" if v.is_preferred else "", v.notes])
+    return out.getvalue()
 
-    # ── Download Button ───────────────────────────────────────────────────────
-    col_dl, col_info = st.columns([2, 3])
-    with col_dl:
-        csv_payload = top_25_df[[
-            'Company', 'Industry', 'City', 'Employees', 'Est_CSR_Budget_M',
-            'ESG_Base', 'Fit_Index', 'Hub_Flag', 'Tier'
-        ]].to_csv(index=False).encode('utf-8')
-        st.download_button(
-            label="📥  Export Top 25 Ranked Prospects (CSV)",
-            data=csv_payload,
-            file_name=f"goodera_top25_prospects_{datetime.now().strftime('%Y%m%d')}.csv",
-            mime='text/csv',
+# ─────────────────────────────────────────────────────────────────────────────
+# SESSION STATE INIT
+# ─────────────────────────────────────────────────────────────────────────────
+def _init_state() -> None:
+    defaults: dict[str, Any] = {
+        "event_name":       "Goodera CSR Pack-a-Kit Drive",
+        "event_date":       datetime.today().strftime("%Y-%m-%d"),
+        "location":         "Bengaluru",
+        "event_type":       "Pack-a-Kit",
+        "headcount":        120,
+        "logistics_score":  72.0,
+        "host_score":       80.0,
+        "volunteer_score":  65.0,
+        "impact_score":     55.0,
+        "post_event_score": 45.0,
+        "num_vendors":      4,
+        "vendors": [
+            {"name": "SwiftKit Co.",   "region": "South India", "turnaround": 2.5, "cost": 8.5, "reliability": 94.0, "notes": "Preferred last quarter"},
+            {"name": "LogiServe",      "region": "Pan India",   "turnaround": 4.0, "cost": 7.2, "reliability": 87.0, "notes": "Good for large volumes"},
+            {"name": "QuickPackers",   "region": "West India",  "turnaround": 3.0, "cost": 6.8, "reliability": 78.0, "notes": "Inconsistent on timing"},
+            {"name": "ImpactBase",     "region": "North India", "turnaround": 5.5, "cost": 9.0, "reliability": 91.0, "notes": "Premium quality kits"},
+        ],
+        "history": [],
+    }
+    for key, value in defaults.items():
+        if key not in st.session_state:
+            st.session_state[key] = value
+
+# ─────────────────────────────────────────────────────────────────────────────
+# SIDEBAR
+# ─────────────────────────────────────────────────────────────────────────────
+def render_sidebar() -> None:
+    with st.sidebar:
+        st.markdown(
+            '<div class="sidebar-title">⚡ Goodera</div>'
+            '<div class="sidebar-sub">Ops Intelligence Platform</div>',
+            unsafe_allow_html=True,
         )
-    with col_info:
+        st.divider()
+
+        st.markdown('<div class="section-label">Event Details</div>', unsafe_allow_html=True)
+        st.session_state["event_name"] = st.text_input(
+            "Event Name", st.session_state["event_name"], placeholder="CSR Pack-a-Kit Drive"
+        )
+        col1, col2 = st.columns(2)
+        with col1:
+            st.session_state["event_date"] = st.text_input("Date", st.session_state["event_date"])
+        with col2:
+            st.session_state["headcount"] = st.number_input("Volunteers", 1, 5000, st.session_state["headcount"])
+
+        st.session_state["location"] = st.text_input("Location", st.session_state["location"])
+        st.session_state["event_type"] = st.selectbox(
+            "Event Type", EVENT_TYPES,
+            index=EVENT_TYPES.index(st.session_state["event_type"])
+            if st.session_state["event_type"] in EVENT_TYPES else 0,
+        )
+
+        st.divider()
+        st.markdown('<div class="section-label">Scoring Weights</div>', unsafe_allow_html=True)
+        for k, label in DIMENSION_LABELS.items():
+            st.caption(f"{DIMENSION_ICONS[k]}  {label}  ·  **{int(DIMENSIONS[k]*100)}%**")
+
+        st.divider()
+        st.markdown(
+            '<div class="sidebar-sub" style="font-size:0.6rem;line-height:1.6;">'
+            '🟢 GREEN  ≥ 80% of max pts<br>'
+            '🟡 AMBER  60–79% of max pts<br>'
+            '🔴 RED    &lt; 60% of max pts'
+            '</div>',
+            unsafe_allow_html=True,
+        )
+
+# ─────────────────────────────────────────────────────────────────────────────
+# TAB 1 — EXECUTION SCORECARD
+# ─────────────────────────────────────────────────────────────────────────────
+def render_scorecard_tab() -> None:
+    # ── Input sliders ──────────────────────────────────────────────────────
+    st.markdown('<div class="section-label">Execution Dimension Scores  ·  Move sliders to reflect on-ground observations</div>', unsafe_allow_html=True)
+
+    raw_scores: dict[str, float] = {}
+    cols = st.columns(5)
+    for i, (key, weight) in enumerate(DIMENSIONS.items()):
+        with cols[i]:
+            val = st.slider(
+                f"{DIMENSION_ICONS[key]}  {DIMENSION_LABELS[key]}",
+                min_value=0, max_value=100,
+                value=int(st.session_state[f"{key}_score"]),
+                step=5,
+                key=f"sl_{key}",
+                help=DIMENSION_DESC[key],
+            )
+            st.session_state[f"{key}_score"] = float(val)
+            raw_scores[key] = float(val)
+
+    # ── Build scorecard ─────────────────────────────────────────────────────
+    dim_objects = [
+        DimensionScore(key=k, label=DIMENSION_LABELS[k], raw_score=raw_scores[k], weight=DIMENSIONS[k])
+        for k in DIMENSIONS
+    ]
+    sc = EventScorecard(
+        event_name  = st.session_state["event_name"],
+        event_date  = st.session_state["event_date"],
+        location    = st.session_state["location"],
+        event_type  = st.session_state["event_type"],
+        headcount   = st.session_state["headcount"],
+        dimensions  = dim_objects,
+    )
+    gc = sc.grade_cfg
+
+    st.divider()
+
+    # ── Hero + Dimension pills ───────────────────────────────────────────────
+    hero_col, pills_col = st.columns([1, 1], gap="large")
+
+    with hero_col:
         st.markdown(f"""
-        <div class="insight-box amber">
-            ⚡ <b>{tier1_count} Tier-1 accounts</b> (Fit Index ≥85) identified in current filter view. 
-            Combined addressable headcount: <b>{total_addressable_emp:,}</b> employees. 
-            Estimated pipeline value: <b>${total_csr_budget}M</b> in CSR budget.
+        <div class="score-panel">
+            <div class="score-meta">{sc.event_type}  ·  {sc.location}  ·  {sc.event_date}</div>
+            <div class="score-hero" style="color:{gc['colour']};">{sc.total_score:.1f}</div>
+            <div class="score-grade" style="color:{gc['colour']};">{sc.grade_label}</div>
+            <div class="metric-grid">
+                <div class="metric-chip">
+                    <div class="metric-chip-val" style="color:#f04f6a;">{len(sc.red_zones)}</div>
+                    <div class="metric-chip-label">Red Zones</div>
+                </div>
+                <div class="metric-chip">
+                    <div class="metric-chip-val" style="color:#fbbf2a;">{len(sc.amber_zones)}</div>
+                    <div class="metric-chip-label">Amber Zones</div>
+                </div>
+                <div class="metric-chip">
+                    <div class="metric-chip-val" style="color:#9ba8b5;">{sc.headcount}</div>
+                    <div class="metric-chip-label">Volunteers</div>
+                </div>
+            </div>
         </div>
         """, unsafe_allow_html=True)
 
-    st.divider()
-
-    # ════════════════════════════════════════════════════════════════════════
-    #  SECTION 2 — GEOGRAPHIC INTELLIGENCE MAP
-    # ════════════════════════════════════════════════════════════════════════
-
-    st.markdown("""
-    <div class="section-header">
-        <span class="section-title">🗺️ Geographic Intelligence Map</span>
-        <span class="section-pill">US COVERAGE ANALYSIS</span>
-    </div>
-    <div class="section-desc">
-        Interactive geo-scatter of Top 25 prospects. 
-        <b>Bubble size</b> = total corporate headcount (addressable user base).
-        <b>Color</b> = Goodera Fit Index (Viridis scale: purple → yellow = low → high).
-        Hover any bubble for full firmographic and scoring detail.
-    </div>
-    """, unsafe_allow_html=True)
-
-    st.plotly_chart(render_geo_map(top_25_df), use_container_width=True,
-                    config={'displayModeBar': True, 'displaylogo': False,
-                            'modeBarButtonsToRemove': ['lasso2d', 'select2d']})
-
-    # Hub concentration insight
-    hub_top25 = top_25_df[top_25_df['City'].isin(TIER_1_HUBS)]
-    hub_pct = len(hub_top25) / len(top_25_df) * 100 if len(top_25_df) > 0 else 0
-    st.markdown(f"""
-    <div class="insight-box">
-        📍 <b>Hub Concentration:</b> {hub_pct:.0f}% of Top 25 targets 
-        ({len(hub_top25)} companies) are headquartered in Tier-1 hubs — validating 
-        concentrated GTM motion in SF Bay Area, New York, Chicago, Seattle, and Boston. 
-        Remaining {len(top_25_df) - len(hub_top25)} secondary-market accounts represent 
-        opportunistic pipeline.
-    </div>
-    """, unsafe_allow_html=True)
+    with pills_col:
+        st.markdown('<div class="section-label">Dimension Breakdown</div>', unsafe_allow_html=True)
+        for d in dim_objects:
+            zone_colour = _zone_colour(d.zone)
+            bar_pct     = d.pct_of_max * 100
+            st.markdown(f"""
+            <div class="dim-pill">
+                <div class="dim-pill-left">
+                    <span class="dim-pill-icon">{DIMENSION_ICONS[d.key]}</span>
+                    <div>
+                        <div class="dim-pill-name">{d.label}</div>
+                        <div class="dim-pill-bar-wrap">
+                            <div class="dim-pill-bar" style="width:{bar_pct:.0f}%; background:{zone_colour};"></div>
+                        </div>
+                    </div>
+                </div>
+                <div style="text-align:right;">
+                    <div class="dim-pill-score" style="color:{zone_colour};">{d.weighted_score:.1f} / {d.max_possible:.0f}</div>
+                    <div class="dim-pill-sub">{d.raw_score:.0f} raw  ·  {d.zone.upper()}</div>
+                </div>
+            </div>
+            """, unsafe_allow_html=True)
 
     st.divider()
 
-    # ════════════════════════════════════════════════════════════════════════
-    #  SECTION 3 — ESG × EMPLOYEE SCALE QUADRANT ANALYSIS
-    # ════════════════════════════════════════════════════════════════════════
+    # ── Charts ───────────────────────────────────────────────────────────────
+    chart_l, chart_r, chart_g = st.columns([2, 2, 1.4], gap="large")
+    with chart_l:
+        st.plotly_chart(build_radar(dim_objects),         use_container_width=True, config={"displayModeBar": False})
+    with chart_r:
+        st.plotly_chart(build_dimension_bar(dim_objects), use_container_width=True, config={"displayModeBar": False})
+    with chart_g:
+        st.plotly_chart(build_gauge(sc.total_score, gc["colour"]), use_container_width=True, config={"displayModeBar": False})
 
+    st.divider()
+
+    # ── Playbook ──────────────────────────────────────────────────────────────
+    if sc.red_zones:
+        st.markdown(generate_playbook_html(sc.red_zones), unsafe_allow_html=True)
+    elif sc.amber_zones:
+        st.info(f"⚠️  **{len(sc.amber_zones)} Amber Zone(s)** — Monitor closely. No immediate escalation needed.")
+    else:
+        st.success("✅  All dimensions in the Green Zone — excellent execution!")
+
+    st.divider()
+
+    # ── Save to history + Exports ─────────────────────────────────────────────
+    col_save, col_dl1, col_dl2, _ = st.columns([1, 1, 1, 2])
+    with col_save:
+        if st.button("💾  Save to History"):
+            entry = {
+                "event":    sc.event_name,
+                "date":     sc.event_date,
+                "score":    round(sc.total_score, 1),
+                "grade":    sc.grade_key,
+                "red_zones": len(sc.red_zones),
+            }
+            st.session_state["history"].append(entry)
+            st.success("Saved!")
+    with col_dl1:
+        st.download_button(
+            "⬇ Export TXT",
+            export_scorecard_txt(sc),
+            file_name=f"goodera_scorecard_{sc.event_date}.txt",
+            mime="text/plain",
+        )
+    with col_dl2:
+        st.download_button(
+            "⬇ Export JSON",
+            export_scorecard_json(sc),
+            file_name=f"goodera_scorecard_{sc.event_date}.json",
+            mime="application/json",
+        )
+
+    # ── History ───────────────────────────────────────────────────────────────
+    if st.session_state["history"]:
+        st.divider()
+        st.markdown('<div class="section-label">Event History  ·  This Session</div>', unsafe_allow_html=True)
+        rows = "".join(
+            f"<tr><td>{h['date']}</td><td>{h['event']}</td>"
+            f"<td style='font-family:var(--mono);color:{_score_colour(h['score'])};'>{h['score']}</td>"
+            f"<td style='font-family:var(--mono);'>{h['grade']}</td>"
+            f"<td style='font-family:var(--mono);color:#f04f6a;'>{h['red_zones']}</td></tr>"
+            for h in reversed(st.session_state["history"])
+        )
+        st.markdown(
+            f'<table class="history-table"><thead><tr>'
+            f'<th>Date</th><th>Event</th><th>Score</th><th>Grade</th><th>Red Zones</th>'
+            f'</tr></thead><tbody>{rows}</tbody></table>',
+            unsafe_allow_html=True,
+        )
+
+# ─────────────────────────────────────────────────────────────────────────────
+# TAB 2 — VENDOR SCORING MATRIX
+# ─────────────────────────────────────────────────────────────────────────────
+def render_vendor_tab() -> None:
+    st.markdown('<div class="section-label">Vendor Intelligence Matrix  ·  Rank suppliers across 3 operational axes</div>', unsafe_allow_html=True)
+
+    # ── Vendor count ──────────────────────────────────────────────────────────
+    num_v = st.number_input("Number of Vendors", 2, 10, st.session_state["num_vendors"], key="num_v_input")
+    st.session_state["num_vendors"] = int(num_v)
+
+    v_data = st.session_state["vendors"]
+    while len(v_data) < num_v:
+        v_data.append({"name": f"Vendor {len(v_data)+1}", "region": "All India",
+                       "turnaround": 4.0, "cost": 7.0, "reliability": 80.0, "notes": ""})
+    v_data = v_data[:num_v]
+
+    # ── Vendor input rows ────────────────────────────────────────────────────
+    REGIONS = ["All India", "North India", "South India", "East India", "West India",
+               "Pan India", "Metro Only", "Tier 2 Cities"]
+
+    st.markdown('<div class="section-label">Vendor Input Table</div>', unsafe_allow_html=True)
+    header_cols = st.columns([2, 1.5, 1.2, 1.2, 1.2, 2])
+    for label, col in zip(["Vendor Name", "Region", "Turnaround (days)", "Cost Score (/10)", "Reliability (%)", "Notes"], header_cols):
+        col.markdown(f'<div style="font-family:var(--mono);font-size:0.65rem;color:var(--text-3);text-transform:uppercase;letter-spacing:0.08em;padding-bottom:0.3rem;">{label}</div>', unsafe_allow_html=True)
+
+    for i in range(int(num_v)):
+        c1, c2, c3, c4, c5, c6 = st.columns([2, 1.5, 1.2, 1.2, 1.2, 2])
+        v_data[i]["name"]        = c1.text_input("",  v_data[i]["name"],        key=f"vn_{i}", label_visibility="collapsed")
+        v_data[i]["region"]      = c2.selectbox("",   REGIONS, index=REGIONS.index(v_data[i]["region"]) if v_data[i]["region"] in REGIONS else 0, key=f"vr_{i}", label_visibility="collapsed")
+        v_data[i]["turnaround"]  = c3.number_input("", 0.5, 30.0, float(v_data[i]["turnaround"]), 0.5, key=f"vt_{i}", label_visibility="collapsed")
+        v_data[i]["cost"]        = c4.slider("",       1.0, 10.0, float(v_data[i]["cost"]),   0.5, key=f"vc_{i}", label_visibility="collapsed")
+        v_data[i]["reliability"] = c5.slider("",       0.0, 100.0, float(v_data[i]["reliability"]), 1.0, key=f"vrel_{i}", label_visibility="collapsed")
+        v_data[i]["notes"]       = c6.text_input("",  v_data[i].get("notes",""), key=f"vno_{i}", label_visibility="collapsed")
+
+    st.session_state["vendors"] = v_data
+
+    vendors = compute_vendor_scores([
+        Vendor(
+            name=v["name"], region=v["region"],
+            turnaround_days=float(v["turnaround"]),
+            cost_efficiency=float(v["cost"]),
+            reliability_pct=float(v["reliability"]),
+            notes=v.get("notes", ""),
+        )
+        for v in v_data
+    ])
+
+    # ── Results ───────────────────────────────────────────────────────────────
+    st.divider()
+    pref = next((v for v in vendors if v.is_preferred), None)
+    if pref:
+        st.success(
+            f"🏆  **Recommended Partner: {pref.name}**  ·  "
+            f"Composite Score: **{pref.composite_score*100:.1f}**  ·  "
+            f"Region: {pref.region}  ·  Tier: {pref.tier}"
+        )
+
+    # ── Vendor summary cards ──────────────────────────────────────────────────
+    st.markdown('<div class="section-label">Vendor Intelligence Cards</div>', unsafe_allow_html=True)
+    sorted_v = sorted(vendors, key=lambda v: v.composite_score, reverse=True)
+    card_cols = st.columns(min(len(sorted_v), 4))
+
+    for i, v in enumerate(sorted_v):
+        with card_cols[i % len(card_cols)]:
+            tier_chip_cls = {"Tier 1": "chip-green", "Tier 2": "chip-amber", "Tier 3": "chip-red"}.get(v.tier, "chip-amber")
+            score_colour  = "#05e89b" if v.is_preferred else ("#fbbf2a" if v.tier == "Tier 2" else "#3d9cf5")
+            pref_html     = '<div class="pref-badge">✦ PREFERRED</div>' if v.is_preferred else ""
+            st.markdown(f"""
+            <div class="vendor-card {'preferred' if v.is_preferred else ''}">
+                {pref_html}
+                <div style="display:flex;align-items:flex-start;justify-content:space-between;margin-bottom:0.6rem;">
+                    <div>
+                        <div class="vendor-name">{v.name}</div>
+                        <div style="font-family:var(--mono);font-size:0.65rem;color:var(--text-3);">{v.region}</div>
+                    </div>
+                    <div class="vendor-score" style="color:{score_colour};">{v.composite_score*100:.1f}</div>
+                </div>
+                <span class="chip {tier_chip_cls}">{v.tier}</span>
+                <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:0.5rem;margin-top:0.8rem;">
+                    <div>
+                        <div class="vendor-stat-label">Reliability</div>
+                        <div class="vendor-stat-val" style="color:#05e89b;">{v.reliability_pct:.0f}%</div>
+                    </div>
+                    <div>
+                        <div class="vendor-stat-label">Cost Score</div>
+                        <div class="vendor-stat-val">{v.cost_efficiency:.1f}/10</div>
+                    </div>
+                    <div>
+                        <div class="vendor-stat-label">Lead Time</div>
+                        <div class="vendor-stat-val">{v.turnaround_days:.1f}d</div>
+                    </div>
+                </div>
+                {"" if not v.notes else f'<div style="margin-top:0.6rem;font-size:0.75rem;color:var(--text-3);border-top:1px solid var(--border);padding-top:0.5rem;">{v.notes}</div>'}
+            </div>
+            """, unsafe_allow_html=True)
+
+    # ── Charts ────────────────────────────────────────────────────────────────
+    st.divider()
+    vc1, vc2 = st.columns(2, gap="large")
+    with vc1:
+        st.plotly_chart(build_vendor_chart(vendors),           use_container_width=True, config={"displayModeBar": False})
+    with vc2:
+        st.plotly_chart(build_spider_comparison(vendors),      use_container_width=True, config={"displayModeBar": False})
+
+    # ── Scoring methodology explainer ─────────────────────────────────────────
+    with st.expander("📐  How the Composite Score is Calculated"):
+        st.markdown("""
+        Each vendor is scored on three normalised axes, ensuring fair comparison regardless of absolute values:
+
+        | Axis | Weight | Logic |
+        |---|---|---|
+        | **Reliability (%)** | 40% | Higher = better. Normalised 0→1 across vendor pool. |
+        | **Cost Efficiency (/10)** | 35% | Higher score = better value for money. Normalised 0→1. |
+        | **Speed (inverse turnaround)** | 25% | Shorter lead time = higher score. Inverted and normalised. |
+
+        **Composite = 0.40 × Reliability + 0.35 × Cost + 0.25 × Speed**
+
+        Tiers are assigned by percentile rank within the current vendor pool:
+        - 🟢 **Tier 1** — Top third
+        - 🟡 **Tier 2** — Middle third
+        - 🔴 **Tier 3** — Bottom third
+        """)
+
+    # ── Export ────────────────────────────────────────────────────────────────
+    st.divider()
+    dl_col, _ = st.columns([1, 3])
+    with dl_col:
+        st.download_button(
+            "⬇ Export Vendor Rankings (CSV)",
+            export_vendor_csv(vendors),
+            file_name=f"goodera_vendors_{datetime.today().strftime('%Y%m%d')}.csv",
+            mime="text/csv",
+        )
+
+# ─────────────────────────────────────────────────────────────────────────────
+# TAB 3 — ABOUT / FRAMEWORK
+# ─────────────────────────────────────────────────────────────────────────────
+def render_about_tab() -> None:
     st.markdown("""
-    <div class="section-header">
-        <span class="section-title">🔬 ESG Commitment × Employee Scale Quadrant</span>
-        <span class="section-pill">STRATEGIC SEGMENTATION</span>
-    </div>
-    <div class="section-desc">
-        Two-axis prospect segmentation revealing account archetypes.
-        Bubble size = Fit Index score. 
-        <b>Top-right quadrant</b> (high ESG + large headcount) = ideal "Land & Expand" accounts.
-        Colored by industry vertical.
-    </div>
-    """, unsafe_allow_html=True)
+    ## Goodera Ops Intelligence Platform
 
-    st.plotly_chart(render_esge_scatter(top_25_df), use_container_width=True,
-                    config={'displayModeBar': False})
+    This tool is purpose-built for **remote real-time monitoring** of CSR event execution.
+    It operationalises the insight-to-action cycle that the Founder's Office and Category teams depend on.
 
-    # ════════════════════════════════════════════════════════════════════════
-    #  FOOTER
-    # ════════════════════════════════════════════════════════════════════════
+    ---
 
-    st.markdown(f"""
-    <div class="app-footer">
-        GOODERA PROSPECT INTELLIGENCE MAP · v2.0 · Built with Streamlit + Plotly &nbsp;|&nbsp;
-        Scoring Model: Weighted Multi-Pillar Fit Index &nbsp;|&nbsp;
-        Data as of {datetime.now().strftime('%B %Y')} &nbsp;|&nbsp;
-        Portfolio Project — BITS Pilani Dual Degree
-    </div>
-    """, unsafe_allow_html=True)
+    ### Scoring Framework
 
+    | Dimension | Weight | What it captures |
+    |---|---|---|
+    | 🚛 Logistics & Setup | 20% | Venue readiness, material delivery, tech infrastructure |
+    | 🎤 Host Quality | 25% | Facilitation energy, crowd management, run-of-show adherence |
+    | 🙋 Volunteer Engagement | 25% | Role clarity, participation rate, on-ground energy |
+    | 📦 Impact Delivery | 20% | Output vs target, real-time tally accuracy, beneficiary reach |
+    | 📬 Post-Event Comms | 10% | Survey dispatch, debrief scheduling, impact report turnaround |
 
-# ══════════════════════════════════════════════════════════════════════════════
+    ### Zone Logic
+    - 🔴 **Red Zone** — Dimension score < 60% of its max contribution → Immediate playbook triggered
+    - 🟡 **Amber Zone** — 60–79% of max → Monitor; no escalation
+    - 🟢 **Green Zone** — ≥ 80% of max → Strong execution
+
+    ### Grade Scale
+    | Grade | Score | Interpretation |
+    |---|---|---|
+    | A+ | ≥ 90 | Exceptional — benchmark event |
+    | A  | 80–89 | Strong execution |
+    | B  | 70–79 | Solid; minor improvements needed |
+    | C  | 60–69 | Average; systemic gaps present |
+    | D  | < 60  | At-risk; full playbook deployment required |
+
+    ---
+
+    ### Vendor Scoring Methodology
+    Composite score uses **normalised multi-criteria ranking** across reliability, cost efficiency,
+    and lead time — ensuring the ranking is relative to the current vendor pool, not absolute thresholds.
+
+    ---
+    *Built as a Founder's Office + Category PM portfolio project.*
+    """)
+
+# ─────────────────────────────────────────────────────────────────────────────
+# MAIN
+# ─────────────────────────────────────────────────────────────────────────────
+def main() -> None:
+    _init_state()
+    render_sidebar()
+
+    st.markdown(
+        '<h1 style="font-family:Syne,sans-serif;font-size:2rem;font-weight:800;'
+        'letter-spacing:-0.03em;margin-bottom:0.1rem;">Operations & Event Quality Scorecard</h1>'
+        '<p style="color:var(--text-3);font-family:IBM Plex Mono,monospace;font-size:0.72rem;'
+        'letter-spacing:0.08em;text-transform:uppercase;margin-bottom:1.5rem;">'
+        'Goodera · Real-Time Execution Intelligence · v2.0</p>',
+        unsafe_allow_html=True,
+    )
+
+    tab1, tab2, tab3 = st.tabs([
+        "⚡ Execution Scorecard",
+        "🔢 Vendor Intelligence",
+        "📐 Framework & Methodology",
+    ])
+    with tab1: render_scorecard_tab()
+    with tab2: render_vendor_tab()
+    with tab3: render_about_tab()
 
 if __name__ == "__main__":
     main()
