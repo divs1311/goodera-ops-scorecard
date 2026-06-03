@@ -99,6 +99,25 @@ h1, h2, h3, h4 {
 }
 .stMarkdown p { color: var(--text) !important; }
 
+/* ── CARD-TAB NAV: hide button label, keep full-width click ── */
+[data-testid="stButton"] button {
+    position: relative;
+}
+/* The three nav buttons get their label text hidden via colour = transparent */
+/* and the card HTML sits above via negative margin trick */
+div[data-testid="column"] [data-testid="stButton"] button {
+    opacity: 0 !important;
+    margin-top: -3.8rem !important;
+    height: 3.8rem !important;
+    background: transparent !important;
+    border: none !important;
+    cursor: pointer !important;
+    position: relative !important;
+    z-index: 10 !important;
+    width: 100% !important;
+    box-shadow: none !important;
+}
+
 /* ── TABS ───────────────────────────────────────────── */
 [data-testid="stTabs"] [data-baseweb="tab-list"] {
     background: var(--bg2) !important;
@@ -1316,14 +1335,91 @@ def main() -> None:
         unsafe_allow_html=True,
     )
 
-    tab1, tab2, tab3 = st.tabs([
-        "⚡ Execution Scorecard",
-        "🔢 Vendor Intelligence",
-        "📐 Framework & Methodology",
-    ])
-    with tab1: render_scorecard_tab()
-    with tab2: render_vendor_tab()
-    with tab3: render_about_tab()
+    # ── Card-tab navigation ───────────────────────────────────────────────
+    NAV_ITEMS = [
+        {
+            "key":   "scorecard",
+            "icon":  "⚡",
+            "title": "Execution Scorecard",
+            "desc":  "Score 5 dimensions · auto-generate ops playbook",
+        },
+        {
+            "key":   "vendor",
+            "icon":  "🏪",
+            "title": "Vendor Intelligence",
+            "desc":  "Rank suppliers by reliability, cost & speed",
+        },
+        {
+            "key":   "framework",
+            "icon":  "📐",
+            "title": "Framework & Methodology",
+            "desc":  "Scoring weights, zone logic & grade scale",
+        },
+    ]
+
+    if "active_tab" not in st.session_state:
+        st.session_state["active_tab"] = "scorecard"
+
+    # Render three clickable card buttons in a row
+    card_cols = st.columns(3, gap="medium")
+    for col, item in zip(card_cols, NAV_ITEMS):
+        is_active = st.session_state["active_tab"] == item["key"]
+        border_col  = "var(--g)"  if is_active else "var(--border)"
+        bg_col      = "var(--bg3)" if is_active else "var(--bg2)"
+        title_col   = "var(--g)"  if is_active else "var(--text)"
+        icon_size   = "1.6rem"
+
+        with col:
+            # The card is rendered as HTML for full style control
+            st.markdown(
+                f"""
+                <div style="
+                    background:{bg_col};
+                    border:1.5px solid {border_col};
+                    border-radius:var(--r12);
+                    padding:1.1rem 1.2rem 0.9rem;
+                    margin-bottom:0.2rem;
+                    transition:border-color 0.15s,background 0.15s;
+                ">
+                    <div style="font-size:{icon_size};line-height:1;margin-bottom:0.5rem;">{item['icon']}</div>
+                    <div style="
+                        font-family:var(--display);
+                        font-size:0.95rem;
+                        font-weight:700;
+                        color:{title_col};
+                        letter-spacing:-0.01em;
+                        margin-bottom:0.3rem;
+                    ">{item['title']}</div>
+                    <div style="
+                        font-family:var(--mono);
+                        font-size:0.65rem;
+                        color:var(--text-3);
+                        letter-spacing:0.04em;
+                        line-height:1.4;
+                    ">{item['desc']}</div>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+            # Invisible Streamlit button covers the card area
+            if st.button(
+                f"{item['icon']} {item['title']}",
+                key=f"nav_{item['key']}",
+                use_container_width=True,
+            ):
+                st.session_state["active_tab"] = item["key"]
+                st.rerun()
+
+    st.markdown(
+        "<hr style='border:none;border-top:1px solid var(--border);margin:0.5rem 0 1.5rem;'>",
+        unsafe_allow_html=True,
+    )
+
+    # Render active section
+    active = st.session_state["active_tab"]
+    if   active == "scorecard": render_scorecard_tab()
+    elif active == "vendor":    render_vendor_tab()
+    elif active == "framework": render_about_tab()
 
 if __name__ == "__main__":
     main()
